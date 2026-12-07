@@ -3190,9 +3190,12 @@ pub(crate) fn sidebar_scroll_through_a_toggle_and_a_rebuild() -> Result<(f64, f6
     settle();
     let before = adjustment.value();
 
-    let switch = first_widget(ui.calendar_list.upcast_ref(), &|w| w.is::<gtk::Switch>())
-        .and_downcast::<gtk::Switch>()
-        .ok_or("no calendar switch in the sidebar")?;
+    // Visible: an account's ExpanderRow holds a hidden switch of its own.
+    let switch = first_widget(ui.calendar_list.upcast_ref(), &|w| {
+        w.is::<gtk::Switch>() && w.is_visible()
+    })
+    .and_downcast::<gtk::Switch>()
+    .ok_or("no calendar switch in the sidebar")?;
     switch.set_active(!switch.is_active());
     settle();
     let after_toggle = adjustment.value();

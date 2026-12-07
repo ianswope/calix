@@ -1,4 +1,4 @@
-use crate::store::{Calendar, Store};
+use crate::store::{Calendar, SidebarGroup, Store};
 use adw::prelude::*;
 use gtk::glib;
 use gtk::glib::clone;
@@ -46,14 +46,16 @@ pub fn build_list(store: Rc<Store>, on_changed: impl Fn() + 'static) -> gtk::Wid
     if let Ok(local_calendars) = store.local_calendars()
         && !local_calendars.is_empty()
     {
-        content.append(&calendar_group(
+        let group = adw::PreferencesGroup::new();
+        group.add(&calendar_group(
+            SidebarGroup::Local,
             "On My Computer",
-            None,
             "Local calendar",
             local_calendars,
             store.clone(),
             on_changed.clone(),
         ));
+        content.append(&group);
     }
 
     // Unscrolled: the sidebar owns the scrolled window, so its position
@@ -85,23 +87,20 @@ fn add_account_sections(
                 .filter_map(|account| store.calendars_for_account(account.id).ok())
                 .map(|calendars| calendars.len())
                 .sum::<usize>();
-            let summary_group = adw::PreferencesGroup::builder().title(title).build();
-            summary_group.add(
-                &adw::ActionRow::builder()
-                    .title(format!(
-                        "{calendar_count} calendar{} from {account_count} account{}",
-                        if calendar_count == 1 { "" } else { "s" },
-                        if account_count == 1 { "" } else { "s" }
-                    ))
-                    .build(),
-            );
-            content.append(&summary_group);
+            let group = adw::PreferencesGroup::builder()
+                .title(title)
+                .description(format!(
+                    "{calendar_count} calendar{} from {account_count} account{}",
+                    if calendar_count == 1 { "" } else { "s" },
+                    if account_count == 1 { "" } else { "s" }
+                ))
+                .build();
 
             for account in accounts {
                 let calendars = store.calendars_for_account(account.id).unwrap_or_default();
-                content.append(&calendar_group(
-                    "Account",
-                    Some(&account.display_name),
+                group.add(&calendar_group(
+                    SidebarGroup::Account(account.id),
+                    &account.display_name,
                     match provider {
                         "google" => "Google Calendar",
                         "icloud" => "Apple iCloud calendar",
@@ -113,6 +112,7 @@ fn add_account_sections(
                     on_changed.clone(),
                 ));
             }
+            content.append(&group);
         }
         Err(_) => {
             let error_group = adw::PreferencesGroup::new();
@@ -126,24 +126,29 @@ fn add_account_sections(
     }
 }
 
+/// One account's calendars, or the local ones, under a row that folds them
+/// away (#40). Whether it is folded is kept in the store, so a sync rebuilding
+/// the list, or a restart, leaves it as it was.
 fn calendar_group(
+    fold: SidebarGroup,
     title: &str,
-    description: Option<&str>,
     calendar_kind: &str,
     calendars: Vec<Calendar>,
     store: Rc<Store>,
     on_changed: Rc<dyn Fn()>,
-) -> gtk::Widget {
-    let group = adw::PreferencesGroup::builder()
+) -> adw::ExpanderRow {
+    let group = adw::ExpanderRow::builder()
         .title(gtk::glib::markup_escape_text(title))
+        .subtitle(match calendars.len() {
+            1 => "1 calendar".to_string(),
+            count => format!("{count} calendars"),
+        })
+        .expanded(!store.sidebar_group_folded(fold))
         .build();
-    if let Some(description) = description {
-        let escaped_description = gtk::glib::markup_escape_text(description);
-        group.set_description(Some(escaped_description.as_str()));
-    }
+    group.set_title_lines(1);
 
     if calendars.is_empty() {
-        group.add(
+        group.add_row(
             &adw::ActionRow::builder()
                 .title("No calendars found")
                 .subtitle("Sync this account to fetch its calendars")
@@ -151,7 +156,7 @@ fn calendar_group(
         );
     } else {
         for calendar in calendars {
-            group.add(&calendar_row(
+            group.add_row(&calendar_row(
                 calendar,
                 calendar_kind,
                 store.clone(),
@@ -160,7 +165,11 @@ fn calendar_group(
         }
     }
 
-    group.upcast()
+    group.connect_expanded_notify(move |group| {
+        // A preference: failing to save it only means it opens again later.
+        let _ = store.set_sidebar_group_folded(fold, !group.is_expanded());
+    });
+    group
 }
 
 fn calendar_row(
