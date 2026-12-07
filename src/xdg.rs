@@ -26,6 +26,46 @@ pub fn state_home() -> PathBuf {
     resolve(env("XDG_STATE_HOME"), env("HOME"), ".local/state")
 }
 
+/// The host's config directory, for files other programs own (Omarchy's
+/// theme, Alacritty's font). In a Flatpak `XDG_CONFIG_HOME` points into the
+/// sandbox, so the host's own value comes from `HOST_XDG_CONFIG_HOME`.
+pub fn host_config_home() -> PathBuf {
+    resolve(
+        own_or_host(
+            in_flatpak(),
+            env("XDG_CONFIG_HOME"),
+            env("HOST_XDG_CONFIG_HOME"),
+        ),
+        env("HOME"),
+        ".config",
+    )
+}
+
+/// The host's state directory; see [`host_config_home`].
+pub fn host_state_home() -> PathBuf {
+    resolve(
+        own_or_host(
+            in_flatpak(),
+            env("XDG_STATE_HOME"),
+            env("HOST_XDG_STATE_HOME"),
+        ),
+        env("HOME"),
+        ".local/state",
+    )
+}
+
+/// Flatpak marks its sandbox with this file.
+pub fn in_flatpak() -> bool {
+    std::path::Path::new("/.flatpak-info").is_file()
+}
+
+/// Which override names the host's directory. In a sandbox the plain variable
+/// is the sandbox's, and an unset host variable means the host used the
+/// default, so the plain one must not stand in for it.
+fn own_or_host(sandboxed: bool, own: Option<String>, host: Option<String>) -> Option<String> {
+    if sandboxed { host } else { own }
+}
+
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
@@ -73,6 +113,39 @@ mod tests {
         assert_eq!(
             resolve(s("relative/data"), s("/home/ian"), ".local/share"),
             PathBuf::from("/home/ian/.local/share")
+        );
+    }
+
+    #[test]
+    fn outside_a_sandbox_the_hosts_directory_is_the_ordinary_one() {
+        assert_eq!(
+            own_or_host(false, s("/home/ian/cfg"), None),
+            s("/home/ian/cfg")
+        );
+    }
+
+    #[test]
+    fn in_a_flatpak_the_host_variable_names_the_hosts_directory() {
+        assert_eq!(
+            own_or_host(
+                true,
+                s("/home/ian/.var/app/com.smallswope.Calix/config"),
+                s("/home/ian/cfg")
+            ),
+            s("/home/ian/cfg")
+        );
+    }
+
+    #[test]
+    fn in_a_flatpak_without_a_host_variable_the_default_applies_not_the_sandboxes() {
+        let chosen = own_or_host(
+            true,
+            s("/home/ian/.var/app/com.smallswope.Calix/config"),
+            None,
+        );
+        assert_eq!(
+            resolve(chosen, s("/home/ian"), ".config"),
+            PathBuf::from("/home/ian/.config")
         );
     }
 

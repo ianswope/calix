@@ -9,7 +9,7 @@ only be finished once the tag exists and is immutable.
 2. Rename the `## Unreleased` heading in `CHANGELOG.md` to `## X.Y.Z — DATE`
    and add a two- or three-sentence lede.
 3. Add a matching `<release>` block at the top of
-   `dist/com.ianswope.Calix.metainfo.xml`, and repoint the `<screenshot>` URLs
+   `dist/com.smallswope.Calix.metainfo.xml`, and repoint the `<screenshot>` URLs
    at the new tag.
 4. Bump `pkgver` in `packaging/aur/PKGBUILD`. If `Cargo.lock` changed,
    regenerate `flatpak/cargo-sources.json` (see Flathub below).
@@ -37,7 +37,7 @@ machine without the project's own toolchain already present.
 
 ## 3. Flathub
 
-`flatpak/com.ianswope.Calix.json` builds the checkout it sits in. Flatpak
+`flatpak/com.smallswope.Calix.json` builds the checkout it sits in. Flatpak
 builders have no network, so every crate in `Cargo.lock` is vendored in
 `flatpak/cargo-sources.json`. `scripts/check-flatpak-sources.py` fails when
 the two disagree, and `scripts/check-package.sh` runs that check.
@@ -52,7 +52,41 @@ scripts/generate-flatpak-sources.sh
 "Start Calix when you sign in" uses the Background portal's `RequestBackground`
 when `/.flatpak-info` is present. The portal writes the login entry on the
 host, and the switch follows the autostart bit in the portal's answer. Outside
-a sandbox, Calix still writes `$XDG_CONFIG_HOME/autostart/com.ianswope.Calix.desktop`.
+a sandbox, Calix still writes `$XDG_CONFIG_HOME/autostart/com.smallswope.Calix.desktop`.
+
+### App ID
+
+The app ID is `com.smallswope.Calix`. Flathub requires the ID's domain to be
+one the developer controls, and https://smallswope.com/calix is the app's
+page there. Flathub's verification token goes in
+`https://smallswope.com/.well-known/org.flathub.VerifiedApps.txt`, one token
+per line. Flathub will not rename an app soon after accepting it, so the ID
+must not change again.
+
+The ID was `com.ianswope.Calix` through 0.11.0. Two things keep that name on
+purpose: the keyring label saved sign-ins are stored under, so they keep
+working, and `LEGACY_FILE_NAME` in `src/autostart.rs`, which moves an old
+login entry to the new name on first launch. The install and uninstall
+scripts also remove desktop, icon and metainfo files left under the old ID.
+
+### Sandbox permissions
+
+Besides the display, GPU and IPC basics:
+
+- `--share=network`: sync, and the loopback redirect Google sign-in returns to.
+- `--talk-name=org.freedesktop.secrets`: the `keyring` crate talks to the
+  Secret Service directly to store tokens and app passwords.
+- `--filesystem=xdg-config/omarchy:ro` and `~/.local/state/omarchy:ro`: the
+  active Omarchy theme's `colors.toml`, read and watched for theme switches.
+- `--filesystem=xdg-config/alacritty:ro`: the terminal font Calix matches.
+
+Inside a sandbox `XDG_CONFIG_HOME` and `XDG_STATE_HOME` point into
+`~/.var/app/com.smallswope.Calix`, so those two lookups go through
+`xdg::host_config_home()` and `xdg::host_state_home()`, which read
+`HOST_XDG_*` instead. Notifications and opening the browser go through
+portals and need no permission.
+
+### Submission
 
 A Flathub submission replaces the `dir` source with the release commit. Use
 the `cargo-sources.json` from that same revision:

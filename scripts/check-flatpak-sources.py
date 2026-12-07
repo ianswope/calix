@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_PATH = ROOT / "Cargo.lock"
 SOURCES_PATH = ROOT / "flatpak" / "cargo-sources.json"
-MANIFEST_PATH = ROOT / "flatpak" / "com.ianswope.Calix.json"
+MANIFEST_PATH = ROOT / "flatpak" / "com.smallswope.Calix.json"
 
 
 def locked_crates(text: str) -> dict[str, tuple[str, str]]:

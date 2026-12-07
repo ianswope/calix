@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Calix's app ID is now `com.smallswope.Calix`, from `com.ianswope.Calix`, so it can be published on Flathub under a domain its developer controls. Saved sign-ins, calendars and settings carry over. A "start Calix when you sign in" entry is moved to the new name on first launch, and the install scripts remove the launcher, icon and metadata files left under the old name.
+
+### Fixed
+
+- The Flatpak build follows the Omarchy theme and the Alacritty font. Inside the sandbox Calix looked for them under its own private directories, found nothing, and fell back to stock colors.
+
 ## 0.11.0 — 2026-12-07
 
 Each account in the sidebar folds away, and the list keeps its place when a

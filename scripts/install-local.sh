@@ -4,7 +4,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
-APP_ID="com.ianswope.Calix"
+APP_ID="com.smallswope.Calix"
+# Calix's files under its app ID before it moved to com.smallswope. Without
+# this an upgrade would leave a second launcher entry behind.
+LEGACY_APP_ID="com.ianswope.Calix"
 
 # The binary carries the commit it was built from (see build.rs), which is only
 # worth trusting if the tree was clean. Refuse a dirty install rather than stamp
@@ -38,6 +41,10 @@ fi
 if [[ "${CALIX_SKIP_BUILD:-0}" != "1" ]]; then
   cargo build --release --manifest-path "$ROOT_DIR/Cargo.toml"
 fi
+
+rm -f "$DATA_DIR/applications/$LEGACY_APP_ID.desktop"
+rm -f "$DATA_DIR/icons/hicolor/scalable/apps/$LEGACY_APP_ID.svg"
+rm -f "$DATA_DIR/metainfo/$LEGACY_APP_ID.metainfo.xml"
 
 install -Dm755 "$ROOT_DIR/target/release/calix" "$BIN_DIR/calix"
 install -Dm644 "$ROOT_DIR/dist/$APP_ID.desktop" "$DATA_DIR/applications/$APP_ID.desktop"

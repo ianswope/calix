@@ -3,6 +3,8 @@
 // under a stable per-account key; only the key derivation differs.
 use std::time::Duration;
 
+// The keyring label the secrets were saved under. It predates the app ID's
+// move to com.smallswope and stays, so saved sign-ins keep working.
 const KEYRING_SERVICE: &str = "com.ianswope.Calix";
 const KEYRING_USERNAME_PREFIX: &str = "icloud-app-password";
 const CALDAV_KEYRING_PREFIX: &str = "caldav-password";
