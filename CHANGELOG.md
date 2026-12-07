@@ -4,6 +4,7 @@
 
 ### Added
 
+- Each account in the sidebar's calendar list folds away. Its calendars sit under a row with the account's name and how many calendars it has, and the row stays folded or open through syncs and restarts. The local calendars fold the same way.
 - Buttons, switches, checkboxes and rows you can click show the hand pointer, as other Omarchy apps do. That includes the buttons libadwaita draws in dialogs, toasts and the header bar. A disabled button keeps the arrow, and event blocks keep their grab cursor.
 - A saved Google OAuth client can be corrected from the app. **Connect an account** lists **Google OAuth client** once one is saved, and a sign-in that fails because of the client offers **Edit client** on its message. Before, a mistyped client ID or secret could only be fixed in `config.toml`.
 

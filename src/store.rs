@@ -6,6 +6,24 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+/// A foldable group in the sidebar's calendar list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidebarGroup {
+    Account(i64),
+    Local,
+}
+
+impl SidebarGroup {
+    fn key(self) -> String {
+        match self {
+            SidebarGroup::Account(id) => format!("account:{id}"),
+            SidebarGroup::Local => "local".to_string(),
+        }
+    }
+}
+
+const FOLDED_SIDEBAR_GROUPS_KEY: &str = "sidebar_folded_groups";
+
 /// Someone invited to an event. Attendee lists are read-only here: they come
 /// from the remote provider, so they live outside [`EventDraft`] and a local
 /// edit leaves them untouched.
@@ -516,6 +534,39 @@ impl Store {
             params![key, value],
         )?;
         Ok(())
+    }
+
+    /// Whether a sidebar group is folded shut. Groups are open until folded,
+    /// and stay as left through syncs, which rebuild the list, and restarts.
+    pub fn sidebar_group_folded(&self, group: SidebarGroup) -> bool {
+        self.folded_sidebar_groups().contains(&group.key())
+    }
+
+    pub fn set_sidebar_group_folded(
+        &self,
+        group: SidebarGroup,
+        folded: bool,
+    ) -> rusqlite::Result<()> {
+        let mut keys = self.folded_sidebar_groups();
+        keys.retain(|key| *key != group.key());
+        if folded {
+            keys.push(group.key());
+        }
+        self.set_setting(FOLDED_SIDEBAR_GROUPS_KEY, &keys.join(","))
+    }
+
+    fn folded_sidebar_groups(&self) -> Vec<String> {
+        self.setting(FOLDED_SIDEBAR_GROUPS_KEY)
+            .ok()
+            .flatten()
+            .map(|value| {
+                value
+                    .split(',')
+                    .filter(|key| !key.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// The last wall-clock instant an alert sweep completed, if one has.
@@ -3433,6 +3484,55 @@ mod tests {
         assert_eq!(store.setting("view_mode").unwrap().as_deref(), Some("week"));
         store.set_setting("view_mode", "day").unwrap();
         assert_eq!(store.setting("view_mode").unwrap().as_deref(), Some("day"));
+    }
+
+    #[test]
+    fn a_sidebar_group_is_open_until_it_is_folded() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(!store.sidebar_group_folded(SidebarGroup::Account(3)));
+        assert!(!store.sidebar_group_folded(SidebarGroup::Local));
+    }
+
+    #[test]
+    fn folding_one_account_leaves_the_others_open() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_sidebar_group_folded(SidebarGroup::Account(3), true)
+            .unwrap();
+        assert!(store.sidebar_group_folded(SidebarGroup::Account(3)));
+        assert!(!store.sidebar_group_folded(SidebarGroup::Account(30)));
+        assert!(!store.sidebar_group_folded(SidebarGroup::Local));
+    }
+
+    #[test]
+    fn unfolding_a_group_keeps_the_rest_folded() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_sidebar_group_folded(SidebarGroup::Account(3), true)
+            .unwrap();
+        store
+            .set_sidebar_group_folded(SidebarGroup::Local, true)
+            .unwrap();
+        store
+            .set_sidebar_group_folded(SidebarGroup::Account(3), false)
+            .unwrap();
+        assert!(!store.sidebar_group_folded(SidebarGroup::Account(3)));
+        assert!(store.sidebar_group_folded(SidebarGroup::Local));
+    }
+
+    #[test]
+    fn folding_a_group_twice_records_it_once() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_sidebar_group_folded(SidebarGroup::Local, true)
+            .unwrap();
+        store
+            .set_sidebar_group_folded(SidebarGroup::Local, true)
+            .unwrap();
+        store
+            .set_sidebar_group_folded(SidebarGroup::Local, false)
+            .unwrap();
+        assert!(!store.sidebar_group_folded(SidebarGroup::Local));
     }
 
     #[test]

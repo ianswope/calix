@@ -966,6 +966,72 @@ fn dropping_a_widget_tree_frees_every_widget_in_it() {
 
     let wrong = pointer_cursors_on_a_presented_window();
     assert!(wrong.is_empty(), "wrong cursors:\n  {}", wrong.join("\n  "));
+
+    let wrong = folded_accounts_through_a_rebuild();
+    assert!(
+        wrong.is_empty(),
+        "sidebar folding:\n  {}",
+        wrong.join("\n  ")
+    );
+}
+
+/// Folding one account in the sidebar leaves the others open, and a sync
+/// rebuilding the list brings it back folded (#40).
+fn folded_accounts_through_a_rebuild() -> Vec<String> {
+    let store = Rc::new(Store::open_in_memory().expect("an in-memory database"));
+    for (n, name) in ["Work", "Home"].into_iter().enumerate() {
+        let account = store
+            .upsert_google_account(&format!("{name}@example.com"), name, &format!("key{n}"))
+            .expect("an account");
+        store
+            .upsert_google_calendar(account, &format!("cal{n}"), name, "#3584e4", true)
+            .expect("a calendar");
+    }
+    let expanders = |list: &gtk::Widget| -> Vec<adw::ExpanderRow> {
+        alive(list)
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<adw::ExpanderRow>().ok())
+            .collect()
+    };
+    let folds = |list: &gtk::Widget| -> Vec<(String, bool)> {
+        let mut folds: Vec<(String, bool)> = expanders(list)
+            .iter()
+            .map(|row| (row.title().to_string(), row.is_expanded()))
+            .collect();
+        folds.sort();
+        folds
+    };
+    let mut wrong = Vec::new();
+
+    let list = crate::calendar_dialog::build_list(store.clone(), || {});
+    let first = folds(&list);
+    let all_open = vec![
+        ("Home".to_string(), true),
+        ("On My Computer".to_string(), true),
+        ("Work".to_string(), true),
+    ];
+    if first != all_open {
+        wrong.push(format!("a new list: {first:?}, wanted {all_open:?}"));
+    }
+    match expanders(&list)
+        .into_iter()
+        .find(|row| row.title() == "Work")
+    {
+        Some(work) => work.set_expanded(false),
+        None => wrong.push("no row for the Work account".to_string()),
+    }
+    drop(list);
+
+    let rebuilt = folds(&crate::calendar_dialog::build_list(store, || {}));
+    let want = vec![
+        ("Home".to_string(), true),
+        ("On My Computer".to_string(), true),
+        ("Work".to_string(), false),
+    ];
+    if rebuilt != want {
+        wrong.push(format!("after a rebuild: {rebuilt:?}, wanted {want:?}"));
+    }
+    wrong
 }
 
 /// Clickable things show the hand pointer once they are on screen, and only
