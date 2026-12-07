@@ -10,6 +10,8 @@ use std::net::TcpListener;
 use std::time::{Duration, Instant};
 use url::Url;
 
+// The keyring label the secrets were saved under. It predates the app ID's
+// move to com.smallswope and stays, so saved sign-ins keep working.
 const KEYRING_SERVICE: &str = "com.ianswope.Calix";
 const KEYRING_USERNAME_PREFIX: &str = "google-refresh-token";
 const LEGACY_KEYRING_USERNAME: &str = "google-refresh-token";

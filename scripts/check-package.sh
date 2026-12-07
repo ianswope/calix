@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 python3 "$ROOT_DIR/scripts/check-flatpak-sources.py"
-APP_ID="com.ianswope.Calix"
+APP_ID="com.smallswope.Calix"
 VERSION="$(grep -m1 '^version =' "$ROOT_DIR/Cargo.toml" | cut -d '"' -f2)"
 PACKAGE="calix-$VERSION-linux-$(uname -m)"
 ARCHIVE="$ROOT_DIR/target/dist/$PACKAGE.tar.gz"
@@ -15,7 +15,16 @@ tar -C "$CHECK_DIR" -xzf "$ARCHIVE"
 
 STAGE="$CHECK_DIR/$PACKAGE"
 PREFIX="$CHECK_DIR/prefix"
+# An install from before the app ID moved to com.smallswope, which installing
+# over must clear away rather than leave as a second launcher entry.
+LEGACY_APP_ID="com.ianswope.Calix"
+install -Dm644 /dev/null "$PREFIX/share/applications/$LEGACY_APP_ID.desktop"
+install -Dm644 /dev/null "$PREFIX/share/icons/hicolor/scalable/apps/$LEGACY_APP_ID.svg"
+install -Dm644 /dev/null "$PREFIX/share/metainfo/$LEGACY_APP_ID.metainfo.xml"
 PREFIX="$PREFIX" "$STAGE/install.sh"
+test ! -e "$PREFIX/share/applications/$LEGACY_APP_ID.desktop"
+test ! -e "$PREFIX/share/icons/hicolor/scalable/apps/$LEGACY_APP_ID.svg"
+test ! -e "$PREFIX/share/metainfo/$LEGACY_APP_ID.metainfo.xml"
 
 test -x "$PREFIX/bin/calix"
 test -x "$STAGE/install.sh"

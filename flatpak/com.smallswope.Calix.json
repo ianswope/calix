@@ -1,7 +1,7 @@
 {
-  "app-id": "com.ianswope.Calix",
+  "app-id": "com.smallswope.Calix",
   "runtime": "org.gnome.Platform",
-  "runtime-version": "50",
+  "runtime-version": "51",
   "sdk": "org.gnome.Sdk",
   "sdk-extensions": ["org.freedesktop.Sdk.Extension.rust-stable"],
   "command": "calix",
@@ -11,7 +11,10 @@
     "--socket=wayland",
     "--socket=fallback-x11",
     "--device=dri",
-    "--talk-name=org.freedesktop.secrets"
+    "--talk-name=org.freedesktop.secrets",
+    "--filesystem=xdg-config/omarchy:ro",
+    "--filesystem=~/.local/state/omarchy:ro",
+    "--filesystem=xdg-config/alacritty:ro"
   ],
   "build-options": {
     "append-path": "/usr/lib/sdk/rust-stable/bin",
@@ -27,9 +30,9 @@
       "build-commands": [
         "cargo --offline build --release --locked",
         "install -Dm755 target/release/calix /app/bin/calix",
-        "install -Dm644 dist/com.ianswope.Calix.desktop /app/share/applications/com.ianswope.Calix.desktop",
-        "install -Dm644 dist/com.ianswope.Calix.svg /app/share/icons/hicolor/scalable/apps/com.ianswope.Calix.svg",
-        "install -Dm644 dist/com.ianswope.Calix.metainfo.xml /app/share/metainfo/com.ianswope.Calix.metainfo.xml"
+        "install -Dm644 dist/com.smallswope.Calix.desktop /app/share/applications/com.smallswope.Calix.desktop",
+        "install -Dm644 dist/com.smallswope.Calix.svg /app/share/icons/hicolor/scalable/apps/com.smallswope.Calix.svg",
+        "install -Dm644 dist/com.smallswope.Calix.metainfo.xml /app/share/metainfo/com.smallswope.Calix.metainfo.xml"
       ],
       "sources": [
         {

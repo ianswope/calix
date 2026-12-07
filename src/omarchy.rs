@@ -65,9 +65,12 @@ fn hue<'a>(named: &'a Option<String>, indexed: &'a Option<String>) -> Option<&'a
 /// `None` if Omarchy isn't present or the palette is unusable (in which case
 /// the app keeps its stock Adwaita colors).
 pub fn theme_overrides() -> Option<ThemeOverrides> {
-    let path = palette_paths(&crate::xdg::state_home(), &crate::xdg::config_home())
-        .into_iter()
-        .find(|path| path.exists())?;
+    let path = palette_paths(
+        &crate::xdg::host_state_home(),
+        &crate::xdg::host_config_home(),
+    )
+    .into_iter()
+    .find(|path| path.exists())?;
     let contents = std::fs::read_to_string(&path).ok()?;
     let overrides = overrides_from_toml(&contents);
     if overrides.is_none() {
@@ -85,7 +88,7 @@ pub fn theme_overrides() -> Option<ThemeOverrides> {
 /// that survives theme switches. `import`s aren't followed: a font declared only
 /// in an imported file falls back rather than being chased across files.
 pub fn terminal_font_family() -> Option<String> {
-    let path = crate::xdg::config_home().join("alacritty/alacritty.toml");
+    let path = crate::xdg::host_config_home().join("alacritty/alacritty.toml");
     font_family_from_toml(&std::fs::read_to_string(path).ok()?)
 }
 

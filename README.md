@@ -170,7 +170,7 @@ These definitions are maintained for packagers and contributors, but are not
 currently published as stable end-user channels. The maintainer checklist for
 each is in [docs/packaging.md](docs/packaging.md):
 
-- **Flatpak:** `flatpak/com.ianswope.Calix.json` is a local development
+- **Flatpak:** `flatpak/com.smallswope.Calix.json` is a local development
   manifest, not a Flathub listing. It builds this checkout, offline, from the
   locked crates in `flatpak/cargo-sources.json`. When `Cargo.lock` changes,
   regenerate that file with `scripts/generate-flatpak-sources.sh`. GNOME 50
@@ -178,7 +178,7 @@ each is in [docs/packaging.md](docs/packaging.md):
   manifest names that extension without a branch. Then build:
 
   ```sh
-  flatpak-builder --user --install --force-clean build-dir flatpak/com.ianswope.Calix.json
+  flatpak-builder --user --install --force-clean build-dir flatpak/com.smallswope.Calix.json
   ```
 
 - **AUR:** `packaging/aur/PKGBUILD` is a release template. Its `SKIP` checksum

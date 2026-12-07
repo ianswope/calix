@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>com.ianswope.Calix</id>
+  <id>com.smallswope.Calix</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
 
@@ -25,13 +25,13 @@
     </ul>
   </description>
 
-  <launchable type="desktop-id">com.ianswope.Calix.desktop</launchable>
+  <launchable type="desktop-id">com.smallswope.Calix.desktop</launchable>
 
-  <developer id="com.ianswope">
+  <developer id="com.smallswope">
     <name>Ian Swope</name>
   </developer>
 
-  <url type="homepage">https://github.com/ianswope/calix</url>
+  <url type="homepage">https://smallswope.com/calix</url>
   <url type="bugtracker">https://github.com/ianswope/calix/issues</url>
   <url type="vcs-browser">https://github.com/ianswope/calix</url>
 

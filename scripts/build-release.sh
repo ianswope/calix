@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_ID="com.ianswope.Calix"
+APP_ID="com.smallswope.Calix"
 VERSION="$(grep -m1 '^version =' "$ROOT_DIR/Cargo.toml" | cut -d '"' -f2)"
 ARCH="$(uname -m)"
 PACKAGE="calix-$VERSION-linux-$ARCH"
@@ -31,8 +31,15 @@ cat > "$STAGE/install.sh" <<'INSTALL'
 set -euo pipefail
 
 PREFIX="${PREFIX:-$HOME/.local}"
-APP_ID="com.ianswope.Calix"
+APP_ID="com.smallswope.Calix"
+# Calix's files under its app ID before it moved to com.smallswope. Without
+# this an upgrade would leave a second launcher entry behind.
+LEGACY_APP_ID="com.ianswope.Calix"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+rm -f "$PREFIX/share/applications/$LEGACY_APP_ID.desktop"
+rm -f "$PREFIX/share/icons/hicolor/scalable/apps/$LEGACY_APP_ID.svg"
+rm -f "$PREFIX/share/metainfo/$LEGACY_APP_ID.metainfo.xml"
 
 install -Dm755 "$ROOT_DIR/bin/calix" "$PREFIX/bin/calix"
 install -Dm644 "$ROOT_DIR/share/applications/$APP_ID.desktop" "$PREFIX/share/applications/$APP_ID.desktop"
@@ -68,7 +75,8 @@ cat > "$STAGE/uninstall.sh" <<'UNINSTALL'
 set -euo pipefail
 
 PREFIX="${PREFIX:-$HOME/.local}"
-APP_ID="com.ianswope.Calix"
+APP_ID="com.smallswope.Calix"
+LEGACY_APP_ID="com.ianswope.Calix"
 
 rm -f "$PREFIX/bin/calix"
 rm -f "$PREFIX/share/applications/$APP_ID.desktop"
@@ -76,6 +84,11 @@ rm -f "$PREFIX/share/icons/hicolor/scalable/apps/$APP_ID.svg"
 rm -f "$PREFIX/share/metainfo/$APP_ID.metainfo.xml"
 # The login entry Calix writes when background alerts are on.
 rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$APP_ID.desktop"
+# And everything under the app ID Calix had before com.smallswope.
+rm -f "$PREFIX/share/applications/$LEGACY_APP_ID.desktop"
+rm -f "$PREFIX/share/icons/hicolor/scalable/apps/$LEGACY_APP_ID.svg"
+rm -f "$PREFIX/share/metainfo/$LEGACY_APP_ID.metainfo.xml"
+rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$LEGACY_APP_ID.desktop"
 rm -f "$PREFIX/share/doc/calix/README.md"
 rm -f "$PREFIX/share/doc/calix/CHANGELOG.md"
 rm -f "$PREFIX/share/doc/calix/LICENSE"

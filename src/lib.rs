@@ -72,7 +72,7 @@ pub fn run() -> gtk::glib::ExitCode {
     use gtk::gio;
     use gtk::glib;
 
-    const APP_ID: &str = "com.ianswope.Calix";
+    const APP_ID: &str = "com.smallswope.Calix";
 
     // Handled before GTK sees argv: the installed binary is a copy, so knowing
     // which commit it came from is the only way to tell a stale install from a
@@ -143,6 +143,7 @@ pub fn run() -> gtk::glib::ExitCode {
     // GApplication's main loop runs for as long as anything holds it, remote
     // or not. With autostart on, every launch from the menu presented the
     // window and then sat there as a second process for good.
+    autostart::migrate_legacy_entry();
     let keeps_running = autostart::keeps_running_without_a_window(&args, autostart::enabled());
     app.connect_startup(move |app| {
         if keeps_running {

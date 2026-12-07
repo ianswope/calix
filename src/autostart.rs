@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-const FILE_NAME: &str = "com.ianswope.Calix.desktop";
+const FILE_NAME: &str = "com.smallswope.Calix.desktop";
 
 /// The switch the autostart entry passes so a login launch stays windowless.
 ///
@@ -26,8 +26,44 @@ pub fn keeps_running_without_a_window(args: &[String], autostart_enabled: bool) 
     is_background_launch(args) || autostart_enabled
 }
 
+/// The login entry's name before Calix's app ID moved from com.ianswope to
+/// com.smallswope, the domain that publishes it.
+const LEGACY_FILE_NAME: &str = "com.ianswope.Calix.desktop";
+
 pub fn path() -> PathBuf {
     crate::xdg::config_home().join("autostart").join(FILE_NAME)
+}
+
+/// Carries a login entry written under the old app ID over to the new name,
+/// so background alerts stay on through the rename. Run before `enabled()`
+/// is first read. In a sandbox the portal owns the entry, so there is nothing
+/// here to move.
+pub fn migrate_legacy_entry() {
+    if sandboxed() {
+        return;
+    }
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    let dir = crate::xdg::config_home().join("autostart");
+    // Best effort: failing leaves the old entry, which still starts Calix.
+    let _ = migrate_legacy_entry_in(&dir, &executable);
+}
+
+fn migrate_legacy_entry_in(
+    dir: &std::path::Path,
+    executable: &std::path::Path,
+) -> std::io::Result<()> {
+    let legacy = dir.join(LEGACY_FILE_NAME);
+    if !legacy.is_file() {
+        return Ok(());
+    }
+    // Written fresh rather than renamed, so its icon is the new ID's.
+    let current = dir.join(FILE_NAME);
+    if !current.exists() {
+        std::fs::write(&current, entry(executable))?;
+    }
+    std::fs::remove_file(legacy)
 }
 
 pub fn enabled() -> bool {
@@ -38,7 +74,7 @@ pub fn enabled() -> bool {
 /// scan the autostart directory inside the sandbox, so the file Calix used to
 /// write there never launched anything.
 pub fn sandboxed() -> bool {
-    std::path::Path::new("/.flatpak-info").is_file()
+    crate::xdg::in_flatpak()
 }
 
 fn uses_portal(sandboxed: bool) -> bool {
@@ -271,7 +307,7 @@ fn receive_portal_reply(
 /// The autostart desktop entry that launches `executable` in background mode.
 fn entry(executable: &std::path::Path) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName=Calix Background Alerts\nExec={executable} {BACKGROUND_FLAG}\nIcon=com.ianswope.Calix\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+        "[Desktop Entry]\nType=Application\nName=Calix Background Alerts\nExec={executable} {BACKGROUND_FLAG}\nIcon=com.smallswope.Calix\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
         executable = executable.display()
     )
 }
@@ -291,6 +327,59 @@ fn entry_launch_args(entry: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn autostart_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("calix-autostart-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_login_entry_under_the_old_app_id_moves_to_the_new_name() {
+        let dir = autostart_dir("moves");
+        std::fs::write(
+            dir.join(LEGACY_FILE_NAME),
+            "[Desktop Entry]\nIcon=com.ianswope.Calix\n",
+        )
+        .unwrap();
+
+        migrate_legacy_entry_in(&dir, std::path::Path::new("/opt/calix/bin/calix")).unwrap();
+
+        let moved = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap_or_default();
+        let legacy_left = dir.join(LEGACY_FILE_NAME).exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            !legacy_left,
+            "the old entry would start Calix a second time"
+        );
+        assert_eq!(moved, entry(std::path::Path::new("/opt/calix/bin/calix")));
+    }
+
+    #[test]
+    fn without_an_old_login_entry_autostart_is_left_off() {
+        let dir = autostart_dir("none");
+        migrate_legacy_entry_in(&dir, std::path::Path::new("/usr/bin/calix")).unwrap();
+        let created = dir.join(FILE_NAME).exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!created);
+    }
+
+    #[test]
+    fn an_entry_already_under_the_new_name_is_kept_and_the_old_one_dropped() {
+        let dir = autostart_dir("both");
+        std::fs::write(dir.join(LEGACY_FILE_NAME), "old").unwrap();
+        std::fs::write(dir.join(FILE_NAME), "new").unwrap();
+
+        migrate_legacy_entry_in(&dir, std::path::Path::new("/usr/bin/calix")).unwrap();
+
+        let kept = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap_or_default();
+        let legacy_left = dir.join(LEGACY_FILE_NAME).exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(kept, "new");
+        assert!(!legacy_left);
+    }
 
     #[test]
     fn the_autostart_entry_asks_for_a_background_launch() {

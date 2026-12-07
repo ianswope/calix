@@ -448,9 +448,10 @@ fn watch_theme_switches(
     // current belongs to an earlier event in the same switch and does nothing.
     let generation = Rc::new(Cell::new(0u64));
     let mut monitors = Vec::new();
-    for dir in
-        crate::omarchy::theme_switch_dirs(&crate::xdg::state_home(), &crate::xdg::config_home())
-    {
+    for dir in crate::omarchy::theme_switch_dirs(
+        &crate::xdg::host_state_home(),
+        &crate::xdg::host_config_home(),
+    ) {
         let Ok(monitor) = gio::File::for_path(&dir)
             .monitor_directory(FileMonitorFlags::WATCH_MOVES, Cancellable::NONE)
         else {
