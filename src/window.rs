@@ -1724,28 +1724,40 @@ impl Ui {
         self.mini_month.append(&thumbnail);
     }
 
+    /// Rebuilds the calendar list after accounts or calendars changed. The
+    /// scrolled window around it is made once and kept, and only its content is
+    /// swapped, so a sync landing doesn't throw a long list back to its top.
     fn reset_calendar_sidebar(self: &Rc<Self>) {
-        let mut child = self.calendar_list.first_child();
-        while let Some(widget) = child {
-            let next = widget.next_sibling();
-            self.calendar_list.remove(&widget);
-            child = next;
-        }
+        let scrolled = match self
+            .calendar_list
+            .first_child()
+            .and_then(|child| child.downcast::<gtk::ScrolledWindow>().ok())
+        {
+            Some(scrolled) => scrolled,
+            None => {
+                let scrolled = gtk::ScrolledWindow::builder()
+                    .hscrollbar_policy(gtk::PolicyType::Never)
+                    .hexpand(true)
+                    .vexpand(true)
+                    .build();
+                self.calendar_list.append(&scrolled);
+                scrolled
+            }
+        };
 
+        // A switch flipping is the only change the list reports, and the
+        // switch already shows it: only the grid needs redrawing. Rebuilding
+        // the list here is what reset its scroll on every toggle.
         let ui = Rc::downgrade(self);
-        self.calendar_list.append(&calendar_dialog::build_list(
-            self.store.clone(),
-            move || {
-                let ui = ui.clone();
-                glib::idle_add_local_once(move || {
-                    let Some(ui) = ui.upgrade() else {
-                        return;
-                    };
+        let content = calendar_dialog::build_list(self.store.clone(), move || {
+            let ui = ui.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(ui) = ui.upgrade() {
                     ui.reset_keeping_scroll();
-                    ui.reset_calendar_sidebar();
-                });
-            },
-        ));
+                }
+            });
+        });
+        swap_scrolled_child(&scrolled, &content);
     }
 
     /// The callbacks a timed or month page is wired up with: clicking empty
@@ -2988,13 +3000,107 @@ pub(crate) fn a_wired_ui_is_freed_with_its_widgets() -> bool {
     ui.upgrade().is_none()
 }
 
+/// Swaps `content` into `scrolled` without moving the view. The new child has
+/// no size until the next layout, and an adjustment without one clamps every
+/// offset to the top; so the child's height is measured now and the
+/// adjustment configured from it before GTK lays the child out.
+///
+/// Focus is the other thing that scrolls it: the focused row goes with the old
+/// child, a row of the new one takes focus, and the viewport animates to it —
+/// even when it is the same calendar's row, if the list was wheeled away from
+/// it. So the swap is made with scrolling to focus held off, focus is handed
+/// to the same calendar's row, and scrolling to focus comes back once that
+/// has settled.
+fn swap_scrolled_child(scrolled: &gtk::ScrolledWindow, content: &gtk::Widget) {
+    let adjustment = scrolled.vadjustment();
+    let offset = adjustment.value();
+    let focused_name = scrolled
+        .root()
+        .and_then(|root| root.focus())
+        .filter(|focus| focus.is_ancestor(scrolled))
+        .and_then(|focus| named_ancestor(&focus, scrolled));
+    // Our own viewport rather than the one `set_child` would wrap the content
+    // in, so that scrolling to focus can be held off while focus is put back.
+    let viewport = gtk::Viewport::builder()
+        .scroll_to_focus(false)
+        .child(content)
+        .build();
+    scrolled.set_child(Some(&viewport));
+    let (_, height, _, _) = content.measure(gtk::Orientation::Vertical, scrolled.width());
+    if let Some(value) = scroll_restore_target(offset, height as f64, adjustment.page_size()) {
+        adjustment.configure(
+            value,
+            adjustment.lower(),
+            height as f64,
+            adjustment.step_increment(),
+            adjustment.page_increment(),
+            adjustment.page_size(),
+        );
+    }
+    if let Some(name) = focused_name
+        && let Some(row) = first_widget(content, &|w| w.widget_name() == name)
+    {
+        row.grab_focus();
+    }
+    // Tabbing through the list should still bring each row into view.
+    glib::idle_add_local_once(clone!(
+        #[weak]
+        viewport,
+        move || viewport.set_scroll_to_focus(true)
+    ));
+}
+
+/// The nearest widget from `widget` up to (not including) `stop` that has a
+/// name of its own, rather than GTK's default of its type name.
+fn named_ancestor(widget: &gtk::Widget, stop: &impl IsA<gtk::Widget>) -> Option<String> {
+    let mut current = Some(widget.clone());
+    while let Some(widget) = current {
+        if &widget == stop.upcast_ref() {
+            return None;
+        }
+        let name = widget.widget_name();
+        if name != widget.type_().name() {
+            return Some(name.to_string());
+        }
+        current = widget.parent();
+    }
+    None
+}
+
+/// The first widget under `root`, `root` included, depth first, that `keep`
+/// accepts.
+fn first_widget(root: &gtk::Widget, keep: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
+    if keep(root) {
+        return Some(root.clone());
+    }
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        if let Some(found) = first_widget(&widget, keep) {
+            return Some(found);
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
+/// Where to put a scrolled list that was at `offset` once its content is
+/// `upper` tall: `None` if the view has never been laid out, else the offset,
+/// or the bottom if the list got shorter.
+fn scroll_restore_target(offset: f64, upper: f64, page_size: f64) -> Option<f64> {
+    if page_size <= 0.0 {
+        return None;
+    }
+    Some(offset.min(upper - page_size).max(0.0))
+}
+
+/// A `Ui` over `store`, built the way `build` builds one but without a window.
 #[cfg(test)]
-fn wire_a_ui_and_drop_it() -> std::rc::Weak<Ui> {
+fn test_ui(store: Rc<Store>) -> Rc<Ui> {
     let carousel = adw::Carousel::builder().build();
     let calendar_list = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let mini_month = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let refresh_accounts_button = gtk::Button::new();
-    let ui = Rc::new(Ui {
+    Rc::new(Ui {
         carousel: carousel.clone(),
         calendar_list: calendar_list.clone(),
         mini_month: mini_month.clone(),
@@ -3005,7 +3111,7 @@ fn wire_a_ui_and_drop_it() -> std::rc::Weak<Ui> {
             current_date: Local::now().date_naive(),
             hour_row_height: week_view::DEFAULT_HOUR_ROW_HEIGHT,
         })),
-        store: Rc::new(Store::open_in_memory().expect("an in-memory database")),
+        store,
         config: Rc::new(RefCell::new(Config::default())),
         today: Rc::new(Cell::new(Local::now().date_naive())),
         sync: Rc::new(Cell::new(CarouselSync::default())),
@@ -3024,7 +3130,85 @@ fn wire_a_ui_and_drop_it() -> std::rc::Weak<Ui> {
         clipboard: Rc::new(RefCell::new(None)),
         slots: SlotSelection::default(),
         events: EventSelection::default(),
-    });
+    })
+}
+
+/// Scrolls a long sidebar list partway down, then flips a calendar's switch
+/// and rebuilds the list the way a finished sync does. Returns where the list
+/// was scrolled to and where it sat after each, or why it couldn't be checked.
+#[cfg(test)]
+pub(crate) fn sidebar_scroll_through_a_toggle_and_a_rebuild() -> Result<(f64, f64, f64), String> {
+    let store = Rc::new(Store::open_in_memory().map_err(|e| e.to_string())?);
+    let account = store
+        .upsert_google_account("someone@example.com", "Someone", "key")
+        .map_err(|e| e.to_string())?;
+    for n in 0..30 {
+        store
+            .upsert_google_calendar(
+                account,
+                &format!("cal{n}"),
+                &format!("Calendar {n}"),
+                "#3584e4",
+                true,
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    let ui = test_ui(store);
+    ui.reset_calendar_sidebar();
+    let window = gtk::Window::builder()
+        .default_width(300)
+        .default_height(300)
+        .child(&ui.calendar_list)
+        .build();
+    window.present();
+    let settle = || {
+        let context = glib::MainContext::default();
+        let until = std::time::Instant::now() + Duration::from_millis(300);
+        while std::time::Instant::now() < until {
+            while context.pending() {
+                context.iteration(false);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    settle();
+    // The sidebar keeps this one scrolled window across rebuilds, so its
+    // adjustment is where the position is read from throughout.
+    let adjustment = first_widget(ui.calendar_list.upcast_ref(), &|w| {
+        w.is::<gtk::ScrolledWindow>()
+    })
+    .and_downcast::<gtk::ScrolledWindow>()
+    .ok_or("no scrolled window in the sidebar")?
+    .vadjustment();
+    if adjustment.upper() - adjustment.page_size() < 400.0 {
+        return Err(format!(
+            "the list is too short to scroll ({})",
+            adjustment.upper()
+        ));
+    }
+    adjustment.set_value(400.0);
+    settle();
+    let before = adjustment.value();
+
+    let switch = first_widget(ui.calendar_list.upcast_ref(), &|w| w.is::<gtk::Switch>())
+        .and_downcast::<gtk::Switch>()
+        .ok_or("no calendar switch in the sidebar")?;
+    switch.set_active(!switch.is_active());
+    settle();
+    let after_toggle = adjustment.value();
+
+    ui.reset_calendar_sidebar();
+    settle();
+    let after_rebuild = adjustment.value();
+    window.destroy();
+    Ok((before, after_toggle, after_rebuild))
+}
+
+#[cfg(test)]
+fn wire_a_ui_and_drop_it() -> std::rc::Weak<Ui> {
+    let ui = test_ui(Rc::new(
+        Store::open_in_memory().expect("an in-memory database"),
+    ));
 
     connect_refresh_button(&ui);
     ui.reset_calendar_sidebar();
@@ -5881,6 +6065,25 @@ fn host_label(server_url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scroll_offset_is_not_restored_into_a_view_never_laid_out() {
+        // A view that has never been laid out has nothing to restore, and
+        // configuring it would invent a page size.
+        assert_eq!(scroll_restore_target(400.0, 1200.0, 0.0), None);
+    }
+
+    #[test]
+    fn a_measured_list_gets_its_offset_back() {
+        assert_eq!(scroll_restore_target(400.0, 1200.0, 300.0), Some(400.0));
+    }
+
+    #[test]
+    fn a_list_that_got_shorter_keeps_as_much_of_the_offset_as_it_can() {
+        // A calendar removed by the sync: the bottom of the list, not the top.
+        assert_eq!(scroll_restore_target(400.0, 600.0, 300.0), Some(300.0));
+        assert_eq!(scroll_restore_target(400.0, 200.0, 300.0), Some(0.0));
+    }
 
     #[test]
     fn completed_launch_sync_leaves_no_timer_for_window_close_to_remove() {

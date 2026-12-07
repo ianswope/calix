@@ -945,4 +945,19 @@ fn dropping_a_widget_tree_frees_every_widget_in_it() {
         "still alive after being dropped:\n  {}",
         leaks.join("\n  ")
     );
+
+    // Not a leak either, but it needs a realized, scrolled list: flipping a
+    // calendar on or off, or a sync rebuilding the list, must not throw the
+    // sidebar back to its top (#38).
+    let (before, after_toggle, after_rebuild) =
+        crate::window::sidebar_scroll_through_a_toggle_and_a_rebuild()
+            .expect("a scrollable sidebar to check");
+    assert_eq!(
+        after_toggle, before,
+        "toggling a calendar moved the sidebar"
+    );
+    assert_eq!(
+        after_rebuild, before,
+        "rebuilding the list moved the sidebar"
+    );
 }
