@@ -4018,6 +4018,23 @@ struct GoogleAddResult {
     outcome: Result<SyncOutcome, String>,
 }
 
+/// A failed Add, and whether the saved OAuth client is the likely cause — in
+/// which case the toast offers the dialog that edits it, since nothing else
+/// on screen leads back there once a client has been saved.
+struct GoogleAddError {
+    message: String,
+    client_suspect: bool,
+}
+
+impl From<String> for GoogleAddError {
+    fn from(message: String) -> Self {
+        GoogleAddError {
+            message,
+            client_suspect: false,
+        }
+    }
+}
+
 /// Runs the interactive OAuth flow for a Google account, identifies the
 /// signed-in account from its primary calendar, saves that account-specific
 /// refresh token, and immediately performs an initial sync.
@@ -4048,8 +4065,11 @@ fn add_google_account(ui: &Rc<Ui>, expected_account: Option<String>) {
 
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let result = (|| -> Result<GoogleAddResult, String> {
-            let tokens = google::oauth::sign_in(&google_config).map_err(|e| e.to_string())?;
+        let result = (|| -> Result<GoogleAddResult, GoogleAddError> {
+            let tokens = google::oauth::sign_in(&google_config).map_err(|e| GoogleAddError {
+                message: e.to_string(),
+                client_suspect: e.points_at_client(),
+            })?;
             let (provider_account_id, display_name) =
                 google::sync::account_identity(&tokens.access_token)?;
             // Checked before anything is written, so a mismatch costs nothing
@@ -4060,7 +4080,8 @@ fn add_google_account(ui: &Rc<Ui>, expected_account: Option<String>) {
                 return Err(format!(
                     "Signed in as {provider_account_id}, but this was an update for {expected}. \
                      Nothing was changed — use Connect an account to add {provider_account_id}."
-                ));
+                )
+                .into());
             }
             let token_key = google::oauth::token_key(&provider_account_id);
             let store = Store::open().map_err(|e| e.to_string())?;
@@ -4088,13 +4109,17 @@ fn add_google_account(ui: &Rc<Ui>, expected_account: Option<String>) {
             #[strong]
             ui,
             move || {
+                let mut client_suspect = false;
                 let message = match rx.try_recv() {
                     Ok(Ok(result)) => {
                         ui.reset_calendar_sidebar();
                         ui.reset_keeping_scroll();
                         add_summary(&result.outcome, &result.display_name, "calendar")
                     }
-                    Ok(Err(error)) => format!("Google connect failed: {}", first_line(&error)),
+                    Ok(Err(error)) => {
+                        client_suspect = error.client_suspect;
+                        format!("Google connect failed: {}", first_line(&error.message))
+                    }
                     Err(mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
                     // The worker can only have panicked; say so rather than
                     // leaving the sign-in looking like it is still going.
@@ -4103,7 +4128,18 @@ fn add_google_account(ui: &Rc<Ui>, expected_account: Option<String>) {
                     }
                 };
                 ui.activity.finish_sign_in();
-                ui.toast_overlay.add_toast(plain_toast(&message));
+                let toast = plain_toast(&message);
+                if client_suspect {
+                    // Weak: the toast is held by the overlay `ui` owns.
+                    let weak_ui = Rc::downgrade(&ui);
+                    toast.set_button_label(Some("Edit client"));
+                    toast.connect_button_clicked(move |_| {
+                        if let Some(ui) = weak_ui.upgrade() {
+                            open_google_setup_help(&ui);
+                        }
+                    });
+                }
+                ui.toast_overlay.add_toast(toast);
                 glib::ControlFlow::Break
             }
         ),
@@ -4118,13 +4154,22 @@ struct CaldavAddResult {
 }
 
 fn chooser_row(title: &str, subtitle: &str, action: impl Fn() + 'static) -> adw::ActionRow {
+    chooser_row_labeled(title, subtitle, "Connect", action)
+}
+
+fn chooser_row_labeled(
+    title: &str,
+    subtitle: &str,
+    label: &str,
+    action: impl Fn() + 'static,
+) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(title)
         .subtitle(subtitle)
         .activatable(true)
         .build();
     let button = gtk::Button::builder()
-        .label("Connect")
+        .label(label)
         .valign(gtk::Align::Center)
         .build();
     row.add_suffix(&button);
@@ -4191,6 +4236,25 @@ fn open_account_chooser(ui: &Rc<Ui>, welcome: bool) {
             }
         ),
     ));
+    // Once a client is saved, Connect goes straight to the browser, so this is
+    // the way back to a client ID or secret that was typed wrong.
+    if ui.config.borrow().google.is_some() {
+        group.add(&chooser_row_labeled(
+            "Google OAuth client",
+            "Change the client ID or secret Calix signs in with",
+            "Edit",
+            clone!(
+                #[strong]
+                ui,
+                #[weak]
+                dialog,
+                move || {
+                    dialog.close();
+                    open_google_setup_help(&ui);
+                }
+            ),
+        ));
+    }
     group.add(&chooser_row(
         "Apple iCloud",
         "Use an app-specific password from your Apple Account",
