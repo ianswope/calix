@@ -365,13 +365,18 @@ than guessing from an empty list.
 - `src/views/month_view.rs`, `src/views/week_view.rs` — build a single month-grid or week-grid page for a given anchor date; `src/views/mod.rs` holds shared helpers like the right-click New Event menu.
 - `src/views/event_widget.rs` — the event chip/block widgets shared by the views.
 - `src/views/drag.rs` — direct-manipulation move/resize for timed blocks in the week/day grid: a `GestureDrag` controller with a snapped live preview and edge auto-scroll, committing only on release. The column is the one under the pointer; a day page can change days, and a move dragged above the hours becomes all-day (month and all-day chips use GTK's regular drag-and-drop instead).
-- `src/window.rs` — owns the `AdwCarousel` paging between prev/current/next pages, the header bar (Today / prev / next / Month-Week-Day toggle / New Event / Calendars), sidebar account actions, and the current view-mode + date state.
+- `src/window/` — the main window. `mod.rs` builds it and owns the header bar (Today / prev / next / Month-Week-Day toggle / New Event / Calendars), the sidebar and the current view-mode + date state. Beside it:
+  - `carousel.rs` — the `AdwCarousel` paging between prev/current/next pages, and keeping the timed pages scrolled together.
+  - `moves.rs` — dragging, resizing and pasting events, with undo.
+  - `keys.rs` — the keyboard shortcuts.
+  - `accounts.rs` — adding, updating and removing Google, iCloud, CalDAV and subscription accounts.
+  - `account_sync.rs` — running account syncs and reporting the results.
 - `src/style.rs` — the app's small CSS (today badge, cell borders, the "now" line, drag preview, and the compact text sizes applied below the window-width breakpoint), plus loading the Omarchy color overrides at startup and again when the theme changes.
 - `src/omarchy.rs` — reads the active Omarchy theme's `colors.toml` (from `~/.local/state/omarchy/current/theme/`, falling back to the older `~/.config/omarchy` location) and recolors libadwaita to match (accent, semantic hues, surfaces, borders, and the theme's declared light/dark mode); a no-op on machines without Omarchy. `calix --print-theme` shows what was resolved.
 - `src/lib.rs` — splits the crate: storage, sync, recurrence, alerts and date math always compile, while the GTK frontend sits behind the default-on `gui` feature. `cargo check --no-default-features` builds the backend with no GTK in the dependency graph at all.
 - `src/xdg.rs` — XDG base directories resolved from the environment, so the backend doesn't reach for `glib::user_*_dir()`.
 - `src/store.rs` — SQLite-backed account/calendar/event storage (create/list/update/delete), with in-memory-DB unit tests independent of the GUI.
-- `src/notify.rs` — pure event-alert logic: the dialog's alert choices, which alerts come due in a tick window, and notification wording; the minute tick and `gio::Notification` wiring live in `window.rs`.
+- `src/notify.rs` — pure event-alert logic: the dialog's alert choices, which alerts come due in a tick window, and notification wording; the minute tick and `gio::Notification` wiring live in `window/mod.rs`.
 - `src/calendar_dialog.rs` — reusable account/calendar list for the sidebar, including per-calendar visibility toggles.
 - `src/event_dialog.rs` — the create/edit event dialog (`adw::Dialog` + `EntryRow`/`SwitchRow` form); its calendar picker defaults to sidebar-visible calendars with an expandable full list.
 - `src/config.rs` — reads `~/.config/calix/config.toml` for user-supplied API credentials (the Google OAuth client) and the optional `[places]` section that points location lookup at a different geocoder, or switches it off.

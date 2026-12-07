@@ -264,7 +264,7 @@ row:selected {
     font-weight: bold;
 }
 
-/* Compact text: window.rs toggles this class on the window below its width
+/* Compact text: window/mod.rs toggles this class on the window below its width
    breakpoint, stepping calendar-grid text down a size so narrow day columns
    stay readable instead of ellipsizing everything away. */
 window.compact-text .event-chip,

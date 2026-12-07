@@ -8,7 +8,7 @@
 //! the write that would reverse it, and refuses when what is there now is no
 //! longer what the change left behind. That refusal is the whole point: it
 //! keeps an undo from throwing away a newer edit, which is the same rule the
-//! failed-drag rollback in `window.rs` follows, generalized to every kind of
+//! failed-drag rollback in `window/moves.rs` follows, generalized to every kind of
 //! change.
 //!
 //! A series is not one row. CalDAV keeps the master and its per-occurrence

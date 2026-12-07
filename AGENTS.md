@@ -41,7 +41,7 @@ fn moved_all_day_draft_keeps_its_calendar_day_span() { ... }
 ```
 
 Build fixtures with small local helpers (see `d(y, m, day)` in `date_util.rs`,
-`test_event(...)` in `window.rs`) rather than repeating struct literals.
+`test_event(...)` in `window/test_support.rs`) rather than repeating struct literals.
 
 ### Testing GTK code
 
@@ -52,7 +52,9 @@ functions** and test those:
 - `views/week_view.rs` — overlap/lane-splitting math, tested without widgets.
 - `views/drag.rs` — snap-to-grid, minute→time, time formatting, drag-payload
   parsing.
-- `window.rs` — draft move/resize arithmetic, including DST edge cases.
+- `window/moves.rs` — draft move/resize/paste arithmetic, including DST edge cases.
+- `window/carousel.rs` — settling and recycling the three-page carousel.
+- `window/keys.rs` — the keyboard map.
 - `omarchy.rs` — palette parsing, hex parsing, and color mixing for theme
   overrides.
 - `store.rs` — open an in-memory DB with `Store::open_in_memory()` and assert
