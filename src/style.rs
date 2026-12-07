@@ -211,7 +211,11 @@ row:selected {
     border: none;
 }
 
-.event-chip label {
+/* The title keeps the text color even while the block is pressed, when a
+   button's own color turns to the accent's. Only the title, through the
+   overlay: a popover opened from the event is a CSS child of it too, and a
+   bare `.event-chip label` repainted its buttons' labels (#41). */
+.event-chip > overlay label {
     color: @window_fg_color;
 }
 
@@ -235,7 +239,7 @@ row:selected {
     border: none;
 }
 
-.event-block label {
+.event-block > overlay label {
     color: @window_fg_color;
 }
 
