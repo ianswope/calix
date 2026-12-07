@@ -38,15 +38,15 @@
   <screenshots>
     <screenshot type="default">
       <caption>Month view</caption>
-      <image>https://raw.githubusercontent.com/ianswope/calix/v0.10.0/docs/screenshots/month.png</image>
+      <image>https://raw.githubusercontent.com/ianswope/calix/v0.11.0/docs/screenshots/month.png</image>
     </screenshot>
     <screenshot>
       <caption>Week view</caption>
-      <image>https://raw.githubusercontent.com/ianswope/calix/v0.10.0/docs/screenshots/week.png</image>
+      <image>https://raw.githubusercontent.com/ianswope/calix/v0.11.0/docs/screenshots/week.png</image>
     </screenshot>
     <screenshot>
       <caption>Year view</caption>
-      <image>https://raw.githubusercontent.com/ianswope/calix/v0.10.0/docs/screenshots/year.png</image>
+      <image>https://raw.githubusercontent.com/ianswope/calix/v0.11.0/docs/screenshots/year.png</image>
     </screenshot>
   </screenshots>
 
@@ -58,6 +58,24 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.11.0" date="2026-12-07">
+      <description>
+        <p>
+          Each account in the sidebar folds away, and the list keeps its place
+          when a calendar is shown or hidden or a sync refreshes it. Buttons,
+          switches and rows you can click show the hand pointer.
+        </p>
+        <p>
+          On Kanagawa, busy days and the Edit button are readable again, and
+          every theme's accent text now keeps enough contrast on its
+          background.
+        </p>
+        <p>
+          A mistyped Google OAuth client can be corrected from the app, and a
+          sign-in that Google turns down says when the client is the problem.
+        </p>
+      </description>
+    </release>
     <release version="0.10.0" date="2026-11-13">
       <description>
         <p>

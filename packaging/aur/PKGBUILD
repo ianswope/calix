@@ -1,6 +1,6 @@
 # Maintainer: Ian Swope <ian@smallswope.com>
 pkgname=calix
-pkgver=0.10.0
+pkgver=0.11.0
 pkgrel=1
 pkgdesc="Native GTK4 calendar for Linux with Google, iCloud, and CalDAV sync"
 arch=('x86_64')
@@ -12,7 +12,7 @@ optdepends=('gnome-keyring: store Google, iCloud, and CalDAV credentials')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
 # Release checklist: replace SKIP with the SHA-256 of the immutable tagged
 # archive before publishing this PKGBUILD to the AUR.
-sha256sums=('bd45fc357a2457268d720ea10b53dc84162dde7f55d98f15b16aead5cb4e1852')
+sha256sums=('SKIP')
 
 build() {
   cd "${pkgname}-${pkgver}"

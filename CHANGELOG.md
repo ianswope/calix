@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 — 2026-12-07
+
+Each account in the sidebar folds away, and the list keeps its place when a
+calendar is shown or hidden. Clickable things show the hand pointer. On
+Kanagawa, busy days and the Edit button are readable again, and a mistyped
+Google OAuth client can be corrected from the app.
 
 ### Added
 
