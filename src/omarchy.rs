@@ -199,25 +199,34 @@ fn overrides_from_toml(contents: &str) -> Option<ThemeOverrides> {
     set!("dialog_bg_color", elevate(background, 0.05, dark));
     set!("dialog_fg_color", foreground);
 
-    // Only the `*-bg`/`*-fg` pairs are set; libadwaita derives the standalone
-    // text colors (`accent_color`, `destructive_color`, …) from these via
-    // oklab, which keeps them legible on both light and dark themes.
+    // Each fill gets its ink (`*_fg_color`) and its standalone text color
+    // (`accent_color`, `destructive_color`, …), the hue used as text on the
+    // window. libadwaita would derive the standalone one, but anything else
+    // that defines it wins instead — a user gtk.css or GTK_THEME — and the
+    // result needn't read on this background. So it is set here, nudged
+    // toward the foreground until it does.
+    let ink = |c| readable_on(c, background, foreground);
     set!("accent_bg_color", accent);
     set!("accent_fg_color", on_color(accent));
+    set!("accent_color", ink(accent));
 
     if let Some(c) = hue(&palette.red, &palette.color1).and_then(parse_hex) {
         set!("destructive_bg_color", c);
         set!("destructive_fg_color", on_color(c));
         set!("error_bg_color", c);
         set!("error_fg_color", on_color(c));
+        set!("destructive_color", ink(c));
+        set!("error_color", ink(c));
     }
     if let Some(c) = hue(&palette.green, &palette.color2).and_then(parse_hex) {
         set!("success_bg_color", c);
         set!("success_fg_color", on_color(c));
+        set!("success_color", ink(c));
     }
     if let Some(c) = hue(&palette.yellow, &palette.color3).and_then(parse_hex) {
         set!("warning_bg_color", c);
         set!("warning_fg_color", on_color(c));
+        set!("warning_color", ink(c));
     }
 
     // Grid lines: a faint wash of the foreground, matching how Adwaita defines
@@ -309,10 +318,31 @@ fn relative_luminance(c: Rgb) -> f32 {
 /// higher WCAG contrast ratio against it (the palette only gives us the fill,
 /// not its contrasting pair).
 fn on_color(c: Rgb) -> Rgb {
-    let l = relative_luminance(c);
-    let on_black = (l + 0.05) / 0.05;
-    let on_white = 1.05 / (l + 0.05);
-    if on_black > on_white { BLACK } else { WHITE }
+    if contrast(BLACK, c) > contrast(WHITE, c) {
+        BLACK
+    } else {
+        WHITE
+    }
+}
+
+/// `c` as text on `background`: itself if it already meets WCAG AA (4.5:1),
+/// otherwise the least blend toward `foreground` that does. The foreground is
+/// the theme's own body text, so the blend stays in the palette's family
+/// instead of jumping to black or white.
+fn readable_on(c: Rgb, background: Rgb, foreground: Rgb) -> Rgb {
+    const AA: f32 = 4.5;
+    (0..=20)
+        .map(|step| mix(c, foreground, step as f32 / 20.0))
+        .find(|candidate| contrast(*candidate, background) >= AA)
+        // A palette whose own text fails AA: take the stronger of black and
+        // white rather than ship something unreadable.
+        .unwrap_or_else(|| on_color(background))
+}
+
+/// WCAG contrast ratio between two colors, from 1.0 (identical) to 21.0.
+fn contrast(a: Rgb, b: Rgb) -> f32 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
 #[cfg(test)]
@@ -451,6 +481,78 @@ color3 = "#dbbc7f"
         assert_eq!(color(css, "error_bg_color").as_deref(), Some("#e67e80"));
         assert_eq!(color(css, "success_bg_color").as_deref(), Some("#a7c080"));
         assert_eq!(color(css, "warning_bg_color").as_deref(), Some("#dbbc7f"));
+    }
+
+    /// Omarchy's Kanagawa, whose accent is its foreground: the theme that
+    /// showed busy days in black once `accent_color` was left to be derived.
+    const KANAGAWA: &str = r##"
+mode = "dark"
+accent = "#dcd7ba"
+background = "#1f1f28"
+foreground = "#dcd7ba"
+red = "#c34043"
+yellow = "#c0a36e"
+green = "#76946a"
+"##;
+
+    /// Both spellings of a standalone color, which must agree.
+    fn standalone(css: &str, name: &str) -> Rgb {
+        let legacy = color(css, name).unwrap_or_else(|| panic!("@define-color {name}"));
+        let property = format!("--{}: {legacy};", name.replace('_', "-"));
+        assert!(css.contains(&property), "{property} is missing from :root");
+        parse_hex(&legacy).expect("a hex color")
+    }
+
+    #[test]
+    fn the_standalone_accent_is_set_so_nothing_else_can_derive_it() {
+        // Left to libadwaita, `accent_color` came from whichever stylesheet
+        // defined it last — a user gtk.css, or GTK_THEME — and Kanagawa's busy
+        // days were drawn near-black on a near-black sidebar.
+        let css = overrides_from_toml(KANAGAWA).expect("a usable palette").css;
+        assert_eq!(to_hex(standalone(&css, "accent_color")), "#dcd7ba");
+    }
+
+    #[test]
+    fn every_standalone_color_reads_on_the_themes_background() {
+        // Kanagawa's red is only 2.6:1 on its background, too dim for text.
+        for palette in [KANAGAWA, EVERFOREST] {
+            let overrides = overrides_from_toml(palette).expect("a usable palette");
+            let background = parse_hex(&color(&overrides.css, "window_bg_color").unwrap()).unwrap();
+            for name in [
+                "accent_color",
+                "destructive_color",
+                "error_color",
+                "success_color",
+                "warning_color",
+            ] {
+                let ink = standalone(&overrides.css, name);
+                assert!(
+                    contrast(ink, background) >= 4.5,
+                    "{name} {} is {:.1}:1 on {}",
+                    to_hex(ink),
+                    contrast(ink, background),
+                    to_hex(background)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_light_themes_pale_accent_is_darkened_until_it_reads() {
+        let palette = r##"
+mode = "light"
+accent = "#f9e2af"
+background = "#eff1f5"
+foreground = "#4c4f69"
+"##;
+        let css = overrides_from_toml(palette).expect("a usable palette").css;
+        let ink = standalone(&css, "accent_color");
+        let background = parse_hex("#eff1f5").unwrap();
+        assert!(contrast(ink, background) >= 4.5);
+        assert!(
+            luminance(ink) < luminance(parse_hex("#f9e2af").unwrap()),
+            "darkened toward the foreground, not lightened"
+        );
     }
 
     #[test]
