@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 — 2026-12-07
+
+Calix gets ready for Flathub. Its app ID is now `com.smallswope.Calix`, and
+saved sign-ins, calendars, settings and the login entry all carry over. The
+Flatpak build follows the Omarchy theme and terminal font.
 
 ### Changed
 

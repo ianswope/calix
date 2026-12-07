@@ -38,15 +38,15 @@
   <screenshots>
     <screenshot type="default">
       <caption>Month view</caption>
-      <image>https://raw.githubusercontent.com/ianswope/calix/v0.11.0/docs/screenshots/month.png</image>
+      <image>https://raw.githubusercontent.com/ianswope/calix/v0.12.0/docs/screenshots/month.png</image>
     </screenshot>
     <screenshot>
       <caption>Week view</caption>
-      <image>https://raw.githubusercontent.com/ianswope/calix/v0.11.0/docs/screenshots/week.png</image>
+      <image>https://raw.githubusercontent.com/ianswope/calix/v0.12.0/docs/screenshots/week.png</image>
     </screenshot>
     <screenshot>
       <caption>Year view</caption>
-      <image>https://raw.githubusercontent.com/ianswope/calix/v0.11.0/docs/screenshots/year.png</image>
+      <image>https://raw.githubusercontent.com/ianswope/calix/v0.12.0/docs/screenshots/year.png</image>
     </screenshot>
   </screenshots>
 
@@ -58,6 +58,17 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.12.0" date="2026-12-07">
+      <description>
+        <p>
+          Calix's app ID is now com.smallswope.Calix, ready for Flathub. Saved
+          sign-ins, calendars, settings and the login entry carry over.
+        </p>
+        <p>
+          The Flatpak build follows the Omarchy theme and the terminal font.
+        </p>
+      </description>
+    </release>
     <release version="0.11.0" date="2026-12-07">
       <description>
         <p>
