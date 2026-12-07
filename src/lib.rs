@@ -42,6 +42,8 @@ mod locale;
 #[cfg(feature = "gui")]
 mod location_completion;
 #[cfg(feature = "gui")]
+mod pointer;
+#[cfg(feature = "gui")]
 mod recurrence_picker;
 #[cfg(feature = "gui")]
 mod search;
@@ -148,6 +150,7 @@ pub fn run() -> gtk::glib::ExitCode {
             std::mem::forget(app.hold());
         }
         style::load();
+        pointer::install();
         // After GTK's setlocale.
         if let Some(day) = locale::first_weekday() {
             date_util::set_first_weekday(day);

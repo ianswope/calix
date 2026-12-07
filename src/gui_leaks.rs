@@ -601,6 +601,9 @@ fn local_target() -> Vec<TargetChoice> {
 fn dropping_a_widget_tree_frees_every_widget_in_it() {
     gtk::init().expect("a display to initialize GTK against");
     adw::init().expect("libadwaita to initialize");
+    // Installed as the app does at startup, so every tree below is also built
+    // with it in place and must still be freed.
+    crate::pointer::install();
     saving_a_custom_repeat_stores_the_rule_the_dialog_described();
     let store = Rc::new(Store::open_in_memory().expect("an in-memory database"));
 
@@ -960,4 +963,87 @@ fn dropping_a_widget_tree_frees_every_widget_in_it() {
         after_rebuild, before,
         "rebuilding the list moved the sidebar"
     );
+
+    let wrong = pointer_cursors_on_a_presented_window();
+    assert!(wrong.is_empty(), "wrong cursors:\n  {}", wrong.join("\n  "));
+}
+
+/// Clickable things show the hand pointer once they are on screen, and only
+/// those (#42). Returns each widget whose cursor is wrong.
+fn pointer_cursors_on_a_presented_window() -> Vec<String> {
+    let cursor = |widget: &gtk::Widget| {
+        widget
+            .cursor()
+            .and_then(|cursor| cursor.name())
+            .map(String::from)
+    };
+    let window = gtk::Window::new();
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let button = gtk::Button::with_label("Today");
+    let disabled = gtk::Button::with_label("Delete");
+    disabled.set_sensitive(false);
+    let grabbed = gtk::Button::with_label("An event");
+    grabbed.set_cursor_from_name(Some("grab"));
+    let switch = gtk::Switch::new();
+    let check = gtk::CheckButton::with_label("Mo");
+    let label = gtk::Label::new(Some("Not a button"));
+    let list = gtk::ListBox::new();
+    let toggling_row = adw::ActionRow::builder().title("Work").build();
+    let row_switch = gtk::Switch::new();
+    toggling_row.add_suffix(&row_switch);
+    toggling_row.set_activatable_widget(Some(&row_switch));
+    let plain_row = adw::ActionRow::builder().title("Just text").build();
+    list.append(&toggling_row);
+    list.append(&plain_row);
+    for widget in [
+        button.upcast_ref::<gtk::Widget>(),
+        disabled.upcast_ref(),
+        grabbed.upcast_ref(),
+        switch.upcast_ref(),
+        check.upcast_ref(),
+        label.upcast_ref(),
+        list.upcast_ref(),
+    ] {
+        column.append(widget);
+    }
+    window.set_child(Some(&column));
+    window.present();
+    drain();
+
+    let expect = [
+        (
+            "button",
+            button.upcast_ref::<gtk::Widget>(),
+            Some("pointer"),
+        ),
+        ("disabled button", disabled.upcast_ref(), None),
+        ("event block", grabbed.upcast_ref(), Some("grab")),
+        ("switch", switch.upcast_ref(), Some("pointer")),
+        ("check button", check.upcast_ref(), Some("pointer")),
+        ("label", label.upcast_ref(), None),
+        (
+            "row that toggles its switch",
+            toggling_row.upcast_ref(),
+            Some("pointer"),
+        ),
+        ("row that does nothing", plain_row.upcast_ref(), None),
+    ];
+    let mut wrong: Vec<String> = expect
+        .iter()
+        .filter(|(_, widget, want)| cursor(widget).as_deref() != *want)
+        .map(|(what, widget, want)| format!("{what}: {:?}, wanted {want:?}", cursor(widget)))
+        .collect();
+
+    button.set_sensitive(false);
+    disabled.set_sensitive(true);
+    drain();
+    if cursor(button.upcast_ref()).is_some() {
+        wrong.push("a button disabled after it was shown kept the pointer".to_string());
+    }
+    if cursor(disabled.upcast_ref()).as_deref() != Some("pointer") {
+        wrong.push("a button enabled after it was shown got no pointer".to_string());
+    }
+    window.destroy();
+    drain();
+    wrong
 }
