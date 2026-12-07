@@ -10,6 +10,9 @@ pub(super) fn move_handler(ui: &Rc<Ui>, events: Vec<Event>) -> MoveFn {
             let Some(ui) = ui.upgrade() else {
                 return;
             };
+            if ui.history_in_flight() {
+                return;
+            }
             let Some(occurrence) = occurrence_for_drag(&events, event_id, source_day) else {
                 return;
             };

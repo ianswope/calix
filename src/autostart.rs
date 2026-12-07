@@ -61,7 +61,7 @@ fn migrate_legacy_entry_in(
     // Written fresh rather than renamed, so its icon is the new ID's.
     let current = dir.join(FILE_NAME);
     if !current.exists() {
-        std::fs::write(&current, entry(executable))?;
+        std::fs::write(&current, entry(executable).map_err(std::io::Error::other)?)?;
     }
     std::fs::remove_file(legacy)
 }
@@ -168,7 +168,7 @@ fn set_enabled_via_file(enabled: bool) -> Result<(), String> {
         .parent()
         .ok_or_else(|| "Invalid autostart path".to_string())?;
     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    std::fs::write(path, entry(&executable)).map_err(|error| error.to_string())
+    std::fs::write(path, entry(&executable)?).map_err(|error| error.to_string())
 }
 
 /// Asks the Background portal and stores the autostart bit it answers with.
@@ -305,23 +305,102 @@ fn receive_portal_reply(
 }
 
 /// The autostart desktop entry that launches `executable` in background mode.
-fn entry(executable: &std::path::Path) -> String {
-    format!(
-        "[Desktop Entry]\nType=Application\nName=Calix Background Alerts\nExec={executable} {BACKGROUND_FLAG}\nIcon=com.smallswope.Calix\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
-        executable = executable.display()
-    )
+fn entry(executable: &std::path::Path) -> Result<String, String> {
+    let executable = executable
+        .to_str()
+        .ok_or("Calix's path is not valid UTF-8, so a login entry cannot name it")?;
+    Ok(format!(
+        "[Desktop Entry]\nType=Application\nName=Calix Background Alerts\nExec={} {BACKGROUND_FLAG}\nIcon=com.smallswope.Calix\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+        exec_argument(executable)?
+    ))
 }
 
-/// The `Exec=` arguments of `entry`, as the launched process would see them.
+/// One `Exec=` argument, quoted as the Desktop Entry spec asks: an argument
+/// holding a reserved character goes in double quotes with `"`, `` ` ``, `$`
+/// and `\` backslash-escaped, `%` doubles, and then the value's own string
+/// escaping doubles every backslash again. A line break has no spelling there
+/// at all, and would start a new key.
+fn exec_argument(argument: &str) -> Result<String, String> {
+    if argument.contains(['\n', '\r']) {
+        return Err("Calix's path contains a line break, so a login entry cannot name it".into());
+    }
+    const RESERVED: &[char] = &[
+        ' ', '\t', '"', '\'', '\\', '>', '<', '~', '|', '&', ';', '$', '*', '?', '#', '(', ')', '`',
+    ];
+    let quoted = if argument.contains(RESERVED) {
+        let mut quoted = String::from('"');
+        for c in argument.chars() {
+            if matches!(c, '"' | '`' | '$' | '\\') {
+                quoted.push('\\');
+            }
+            quoted.push(c);
+        }
+        quoted.push('"');
+        quoted
+    } else {
+        argument.to_string()
+    };
+    Ok(quoted.replace('%', "%%").replace('\\', "\\\\"))
+}
+
+/// The `Exec=` arguments of `entry`, as a launcher following the Desktop
+/// Entry spec hands them to the process: the value's string escapes undone,
+/// then split into arguments with their quoting and `%%` undone.
 #[cfg(test)]
 fn entry_launch_args(entry: &str) -> Vec<String> {
-    entry
+    let raw = entry
         .lines()
         .find_map(|line| line.strip_prefix("Exec="))
-        .expect("the entry has an Exec line")
-        .split_whitespace()
-        .map(str::to_string)
-        .collect()
+        .expect("the entry has an Exec line");
+    let mut value = String::new();
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('s') => value.push(' '),
+                Some('n') => value.push('\n'),
+                Some('t') => value.push('\t'),
+                Some('r') => value.push('\r'),
+                Some(other) => value.push(other),
+                None => value.push('\\'),
+            }
+        } else {
+            value.push(c);
+        }
+    }
+    let mut args = Vec::new();
+    let mut current: Option<String> = None;
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' => {
+                if let Some(arg) = current.take() {
+                    args.push(arg);
+                }
+            }
+            '"' => {
+                let arg = current.get_or_insert_with(String::new);
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => break,
+                        '\\' => arg.extend(chars.next()),
+                        '%' => {
+                            chars.next();
+                            arg.push('%');
+                        }
+                        other => arg.push(other),
+                    }
+                }
+            }
+            '%' => {
+                chars.next();
+                current.get_or_insert_with(String::new).push('%');
+            }
+            other => current.get_or_insert_with(String::new).push(other),
+        }
+    }
+    args.extend(current);
+    args
 }
 
 #[cfg(test)]
@@ -354,7 +433,10 @@ mod tests {
             !legacy_left,
             "the old entry would start Calix a second time"
         );
-        assert_eq!(moved, entry(std::path::Path::new("/opt/calix/bin/calix")));
+        assert_eq!(
+            moved,
+            entry(std::path::Path::new("/opt/calix/bin/calix")).unwrap()
+        );
     }
 
     #[test]
@@ -383,11 +465,31 @@ mod tests {
 
     #[test]
     fn the_autostart_entry_asks_for_a_background_launch() {
-        let args = entry_launch_args(&entry(std::path::Path::new("/usr/bin/calix")));
+        let args = entry_launch_args(&entry(std::path::Path::new("/usr/bin/calix")).unwrap());
         assert!(
             is_background_launch(&args),
             "the entry Calix writes must be recognized by the flag it parses: {args:?}"
         );
+    }
+
+    #[test]
+    fn an_executable_path_with_spaces_and_shell_characters_launches_as_one_argument() {
+        for path in [
+            "/home/me/My Apps/calix",
+            "/opt/it's \"calix\"/$HOME/100%/back\\slash/calix",
+        ] {
+            let entry = entry(std::path::Path::new(path)).unwrap();
+            assert_eq!(
+                entry_launch_args(&entry),
+                vec![path.to_string(), BACKGROUND_FLAG.to_string()],
+                "{entry}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_executable_path_with_a_line_break_is_refused() {
+        assert!(entry(std::path::Path::new("/tmp/evil\nTerminal=true/calix")).is_err());
     }
 
     #[test]
@@ -412,7 +514,7 @@ mod tests {
 
     #[test]
     fn a_login_launch_keeps_running_without_a_window() {
-        let args = entry_launch_args(&entry(std::path::Path::new("/usr/bin/calix")));
+        let args = entry_launch_args(&entry(std::path::Path::new("/usr/bin/calix")).unwrap());
         assert!(keeps_running_without_a_window(&args, false));
     }
 

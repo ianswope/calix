@@ -532,8 +532,10 @@ fn day_column(
         col.add_css_class("today-column");
     }
 
+    let mut cells = Vec::with_capacity(24);
     for hour in 0..24u32 {
         let cell = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        cells.push(cell.downgrade());
         cell.set_size_request(-1, hour_row_height);
         cell.add_css_class("hour-cell");
 
@@ -556,11 +558,7 @@ fn day_column(
             if presses < 2 {
                 return;
             }
-            let start = day
-                .and_time(NaiveTime::from_hms_opt(hour, 0, 0).expect("hour is always 0..24"))
-                .and_local_timezone(Local)
-                .single();
-            if let Some(start) = start {
+            if let Some(start) = hour_start(day, hour) {
                 on_create(start, None);
             }
         });
@@ -569,6 +567,7 @@ fn day_column(
 
         col.append(&cell);
     }
+    let cells: Rc<[gtk::glib::WeakRef<gtk::Box>]> = cells.into();
 
     let overlay = gtk::Overlay::new();
     overlay.add_css_class("week-day-column");
@@ -657,6 +656,34 @@ fn day_column(
             .map(|lane| {
                 let lane_background = gtk::Box::new(gtk::Orientation::Vertical, 0);
                 lane_background.set_size_request(-1, band_height);
+                // The band covers the hour cells for its whole span, so the
+                // empty part of a lane stands in for them: it selects the
+                // hour drawn under it and creates an event on a double-click.
+                let click = gtk::GestureClick::new();
+                let cells = cells.clone();
+                let slots = slots.clone();
+                let on_create = on_create.clone();
+                click.connect_released(move |_, presses, _, y| {
+                    let hour = band_hour(band_top, y, hour_row_height);
+                    let Some(cell) = cells.get(hour as usize).and_then(|cell| cell.upgrade())
+                    else {
+                        return;
+                    };
+                    slots.select(
+                        Slot {
+                            day,
+                            time: NaiveTime::from_hms_opt(hour, 0, 0),
+                        },
+                        &cell,
+                    );
+                    if presses < 2 {
+                        return;
+                    }
+                    if let Some(start) = hour_start(day, hour) {
+                        on_create(start, None);
+                    }
+                });
+                lane_background.add_controller(click);
                 let lane_layer = gtk::Overlay::new();
                 lane_layer.set_child(Some(&lane_background));
                 lane_layer.set_hexpand(true);
@@ -717,6 +744,21 @@ fn day_column(
     }
 
     overlay.upcast()
+}
+
+/// The hour row under a point `y` pixels into a cluster band that starts
+/// `band_top` pixels down the day.
+fn band_hour(band_top: i32, y: f64, hour_row_height: i32) -> u32 {
+    ((band_top as f64 + y) / hour_row_height as f64)
+        .floor()
+        .clamp(0.0, 23.0) as u32
+}
+
+/// Where a click on `hour` puts a new event.
+fn hour_start(day: NaiveDate, hour: u32) -> Option<DateTime<Local>> {
+    day.and_time(NaiveTime::from_hms_opt(hour, 0, 0)?)
+        .and_local_timezone(Local)
+        .single()
 }
 
 fn add_drop_target(
@@ -884,6 +926,15 @@ fn hour_fraction(datetime: DateTime<Local>) -> f64 {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn a_click_in_a_cluster_band_names_the_hour_drawn_under_it() {
+        // A band starting at 09:00 on a 60px grid: 70px down is 10:10.
+        assert_eq!(band_hour(540, 70.0, 60), 10);
+        assert_eq!(band_hour(540, 0.0, 60), 9);
+        // The band can run past the last hour row; the click still lands on it.
+        assert_eq!(band_hour(1380, 90.0, 60), 23);
+    }
 
     /// The y offset of the point each gutter label is drawn at, per hour.
     fn label_offsets(hour_row_height: i32) -> Vec<(u32, i32)> {

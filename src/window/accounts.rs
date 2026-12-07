@@ -1052,6 +1052,16 @@ fn add_icloud_account(
     );
 }
 
+/// Whether a saved server URL is unencrypted HTTP, which the user allowed
+/// when they added the account.
+fn starts_with_plain_http(server: Option<&str>) -> bool {
+    server.is_some_and(|server| {
+        server
+            .get(..7)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
+    })
+}
+
 fn open_caldav_account_dialog(
     ui: &Rc<Ui>,
     service_name: &str,
@@ -1084,6 +1094,9 @@ fn open_caldav_account_dialog(
     if let Some(server) = server_hint {
         server_row.set_text(server);
     }
+    // An update hides the switch along with the URL, so carry over the
+    // consent the account was added with.
+    http_row.set_active(starts_with_plain_http(server_hint));
     if let Some(username) = username_hint {
         username_row.set_text(username);
     }
@@ -1513,5 +1526,16 @@ mod tests {
             last_sync_error: None,
         };
         assert_eq!(friendly_account_provider(&account), "Subscribed calendar");
+    }
+
+    #[test]
+    fn updating_the_password_of_an_http_account_keeps_http_allowed() {
+        // The hidden switch would otherwise refuse the account's own URL.
+        assert!(starts_with_plain_http(Some("http://nas.local:5232/")));
+        assert!(starts_with_plain_http(Some("HTTP://nas.local/")));
+        assert!(!starts_with_plain_http(Some(
+            "https://caldav.fastmail.com/"
+        )));
+        assert!(!starts_with_plain_http(None));
     }
 }

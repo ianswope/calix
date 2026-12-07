@@ -290,11 +290,14 @@ pub fn cache_remote_creation(
     is_google: bool,
     remote_id: &str,
 ) -> rusqlite::Result<i64> {
-    if is_google {
+    let id = if is_google {
         store.upsert_google_event(calendar_id, remote_id, draft, &draft.attendees)
     } else {
         store.upsert_caldav_event(calendar_id, remote_id, draft, &draft.attendees)
-    }
+    }?;
+    // A sync already downloading predates this event and must not prune it.
+    store.stamp_local_write(id)?;
+    Ok(id)
 }
 
 /// Whether this delete removes the whole series.
@@ -770,12 +773,19 @@ impl History {
 
     /// Drops a change that can no longer be applied, so the next attempt
     /// reaches the one behind it instead of retrying this one forever.
+    /// Like [`Self::commit_undo`], it drops the change the step began on,
+    /// which sits under any recorded since.
     pub fn discard_undo(&mut self) {
-        self.done.pop();
+        let newer = self.since_hold.take().unwrap_or(0);
+        if let Some(index) = self.done.len().checked_sub(newer + 1) {
+            self.done.remove(index);
+        }
     }
 
-    /// Drops an unapplicable redo.
+    /// Drops an unapplicable redo. A change recorded since the step began
+    /// has already emptied the redo side.
     pub fn discard_redo(&mut self) {
+        self.since_hold = None;
         self.undone.pop();
     }
 }
@@ -893,6 +903,27 @@ mod tests {
         assert!(history.peek_redo().is_none());
         history.discard_undo();
         assert!(history.peek_undo().is_none(), "the undone change is spent");
+    }
+
+    #[test]
+    fn a_stale_undo_drops_the_change_it_started_on_not_a_newer_one() {
+        let mut history = History::default();
+        let stale = Change::edited(1, 1, draft("Dentist", 15), draft("Dentist", 16));
+        history.record(stale);
+        history.hold();
+        // The provider is still answering; the user edits something else.
+        let newer = Change::edited(1, 2, draft("Lunch", 12), draft("Lunch", 13));
+        history.record(newer.clone());
+
+        // The undo came back stale.
+        history.discard_undo();
+
+        assert_eq!(history.peek_undo().and_then(Record::as_event), Some(&newer));
+        history.discard_undo();
+        assert!(
+            history.peek_undo().is_none(),
+            "the stale change is gone and nothing behind the newer one remains"
+        );
     }
 
     #[test]

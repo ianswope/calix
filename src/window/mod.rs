@@ -437,6 +437,20 @@ impl Ui {
         );
     }
 
+    /// Whether an undo or redo is still waiting on the provider, and says so.
+    ///
+    /// That step writes back the whole event as it was when the step began.
+    /// A drag or cut landing on the provider meanwhile would be overwritten
+    /// when the step commits, locally and on the server, so those wait; the
+    /// step answers in well under a second.
+    fn history_in_flight(&self) -> bool {
+        let busy = self.history_busy.get();
+        if busy {
+            self.toast("Still finishing the last undo or redo — try again in a moment");
+        }
+        busy
+    }
+
     /// Drops a change that can no longer be applied, so the next keypress
     /// reaches the one behind it instead of retrying this one forever.
     fn discard(self: &Rc<Self>, step: HistoryStep) {
@@ -597,6 +611,9 @@ impl Ui {
     /// Cuts the selected event: the copy goes on the clipboard, then the event
     /// is deleted the same way the dialog deletes it.
     fn cut_selected_event(self: &Rc<Self>) {
+        if self.history_in_flight() {
+            return;
+        }
         let Some(event) = self.selection("Click an event first, then Ctrl+X to cut it") else {
             return;
         };
@@ -1985,10 +2002,17 @@ fn build(app: &adw::Application, date: Option<NaiveDate>, show_window: bool) {
         #[strong]
         day_toggle,
         move |controller, key, _, state| {
+            // A popover (the inspector, a menu) is its own surface. A chord
+            // its focused button doesn't claim still bubbles up to here, and
+            // must not cut the event the popover is showing.
+            let from_popover = |window: &adw::ApplicationWindow| {
+                let event_surface = controller.current_event().and_then(|event| event.surface());
+                event_surface.is_some() && event_surface != window.surface()
+            };
             let dialog_open = controller
                 .widget()
                 .and_downcast::<adw::ApplicationWindow>()
-                .is_some_and(|window| window.visible_dialog().is_some());
+                .is_some_and(|window| window.visible_dialog().is_some() || from_popover(&window));
             let Some(command) = grid_command(key, state, dialog_open) else {
                 return glib::Propagation::Proceed;
             };

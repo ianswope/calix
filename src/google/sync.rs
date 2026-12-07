@@ -33,6 +33,8 @@ pub fn sync_account(
     account_id: i64,
 ) -> Result<SyncOutcome, String> {
     let before = store.sync_revision();
+    // Before anything is downloaded: an edit saved from here on is newer.
+    store.begin_sync_fetch();
     let calendars = calendar_api::list_calendars(access_token)?;
 
     let time_min = Local::now() - Duration::days(SYNC_PAST_DAYS);

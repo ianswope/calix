@@ -33,10 +33,10 @@ pub(super) enum KeyCommand {
 /// controller sits on the window, so an unmodified letter reaching it would be
 /// a letter the user was typing into an event title. Requiring a modifier is
 /// what keeps a global shortcut from eating text entry.
-/// The command a key press means for the grid. A dialog on screen takes all of
-/// them: it sits inside the window, so a chord its focused widget doesn't
-/// claim bubbles up here, and Ctrl+X on a switch would otherwise delete the
-/// event behind the dialog.
+/// The command a key press means for the grid. A dialog or popover on screen
+/// takes all of them: it sits inside the window, so a chord its focused widget
+/// doesn't claim bubbles up here, and Ctrl+X on a switch would otherwise
+/// delete the event behind the dialog.
 pub(super) fn grid_command(
     key: gdk::Key,
     state: gdk::ModifierType,

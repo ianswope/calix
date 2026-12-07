@@ -14,7 +14,7 @@ use crate::locale;
 use crate::store::Store;
 use crate::store::{Attendee, Event};
 use crate::subscription;
-use chrono::{Duration, NaiveDate};
+use chrono::NaiveDate;
 use gtk::gdk;
 use gtk::glib;
 use gtk::glib::clone;
@@ -30,11 +30,10 @@ use std::time::Duration as StdDuration;
 /// the last day the event is actually on. Reporting it raw would describe every
 /// one-day all-day event as spanning two.
 pub(crate) fn inclusive_end_date(event: &Event) -> NaiveDate {
-    let end = event.end.date_naive();
-    if event.all_day && event.end.time() == chrono::NaiveTime::MIN && event.end > event.start {
-        end - Duration::days(1)
+    if event.all_day {
+        crate::date_util::last_covered_day(event.start, event.end)
     } else {
-        end
+        event.end.date_naive()
     }
 }
 

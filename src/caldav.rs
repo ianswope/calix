@@ -159,6 +159,8 @@ pub fn sync_account(
     account_id: i64,
 ) -> Result<SyncOutcome, String> {
     let before = store.sync_revision();
+    // Before anything is downloaded: an edit saved from here on is newer.
+    store.begin_sync_fetch();
     let (calendars, skipped) = discover(credentials)?;
     let time_min = Local::now() - Duration::days(SYNC_PAST_DAYS);
     let time_max = Local::now() + Duration::days(SYNC_FUTURE_DAYS);
@@ -444,7 +446,7 @@ impl SeriesShift {
         }
     }
 
-    fn is_zero(self) -> bool {
+    pub(crate) fn is_zero(self) -> bool {
         self.exact.is_zero() && self.wall_clock.is_zero()
     }
 }
@@ -1671,7 +1673,8 @@ fn override_from(base: &[String], recurrence_id: &str, draft: &EventDraft) -> Ve
 /// occurrence): shifts the master `VEVENT`'s start/end by `shift` (so the
 /// whole series moves by however far that occurrence moved, keeping its
 /// timezone form and recurrence pattern) and replaces its summary/location/
-/// notes from `draft`. Override `VEVENT`s and everything else are left as-is.
+/// notes from `draft`. Override `VEVENT`s move by the same shift and keep
+/// their own content; everything else is left as-is.
 fn edit_master_series(ics: &str, shift: SeriesShift, draft: &EventDraft) -> Result<String, String> {
     let mut result = Vec::new();
     let mut component: Vec<String> = Vec::new();
@@ -1699,7 +1702,7 @@ fn edit_master_series(ics: &str, shift: SeriesShift, draft: &EventDraft) -> Resu
                 edited = true;
                 result.extend(rewrite_master_vevent(&component, shift, draft));
             } else {
-                result.append(&mut component);
+                result.extend(shift_override_vevent(&component, shift));
             }
             component.clear();
         }
@@ -1708,6 +1711,39 @@ fn edit_master_series(ics: &str, shift: SeriesShift, draft: &EventDraft) -> Resu
         return Err("Could not find the series to edit".to_string());
     }
     Ok(result.join("\r\n") + "\r\n")
+}
+
+/// Moves an override `VEVENT` along with its series: its `RECURRENCE-ID` has
+/// to keep naming an occurrence of the moved rule, or it matches none and the
+/// week shows the series instance and the stale exception both. Its own start
+/// and end move by the same amount, as a local exception's do in
+/// `Store::shift_overrides`; nested components such as `VALARM` are untouched.
+fn shift_override_vevent(component: &[String], shift: SeriesShift) -> Vec<String> {
+    if shift.is_zero() {
+        return component.to_vec();
+    }
+    let mut out = Vec::with_capacity(component.len());
+    let mut nested_depth = 0usize;
+    for (index, line) in component.iter().enumerate() {
+        if index > 0 && is_component_keyword(line, "BEGIN") {
+            nested_depth += 1;
+        } else if is_component_keyword(line, "END") && !is_component_boundary(line, "END", "VEVENT")
+        {
+            nested_depth = nested_depth.saturating_sub(1);
+        } else if nested_depth == 0
+            && property_name(line).is_some_and(|name| {
+                ["DTSTART", "DTEND", "RECURRENCE-ID"]
+                    .iter()
+                    .any(|moved| name.eq_ignore_ascii_case(moved))
+            })
+            && let Some((key, value)) = split_content_line(line)
+        {
+            out.push(format!("{key}:{}", shift_ics_value(value, shift)));
+            continue;
+        }
+        out.push(line.clone());
+    }
+    out
 }
 
 /// Rewrites the master `VEVENT`'s lines for an "all events" edit: refreshes the
@@ -1769,43 +1805,49 @@ fn rewrite_master_vevent(
                 out.push(format!("{key}:{}", shift_ics_value(value, shift)));
                 continue;
             }
-            // The dates a rule excludes, and the date it ends on, are named
-            // by the occurrences' own start times. They move with the series
-            // or they stop meaning anything: an exclusion left behind matches
-            // no occurrence, and the deleted date is back.
-            if (name == "EXDATE" || name == "RDATE")
-                && !shift.is_zero()
-                && let Some((key, value)) = split_content_line(line)
-            {
-                let shifted = value
-                    .split(',')
-                    .map(|value| shift_ics_value(value, shift))
-                    .collect::<Vec<_>>()
-                    .join(",");
-                out.push(format!("{key}:{shifted}"));
-                continue;
-            }
-            if name == "RRULE"
-                && !shift.is_zero()
-                && let Some((key, value)) = split_content_line(line)
-            {
-                let shifted = value
-                    .split(';')
-                    .map(|part| match part.split_once('=') {
-                        Some((part_name, until)) if part_name.eq_ignore_ascii_case("UNTIL") => {
-                            format!("{part_name}={}", shift_ics_value(until, shift))
-                        }
-                        _ => part.to_string(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(";");
-                out.push(format!("{key}:{shifted}"));
+            if let Some(shifted) = shift_recurrence_property(line, shift) {
+                out.push(shifted);
                 continue;
             }
         }
         out.push(line.clone());
     }
     out
+}
+
+/// A recurrence line (`RRULE`, `EXDATE`, `RDATE`) moved along with its series,
+/// or `None` for any other line or a shift that moves nothing.
+///
+/// The dates a rule excludes, and the date it ends on, are named by the
+/// occurrences' own start times. They move with the series or they stop
+/// meaning anything: an exclusion left behind matches no occurrence, and the
+/// deleted date is back. Google keeps these lines in an event's `recurrence`
+/// array in the same form.
+pub(crate) fn shift_recurrence_property(line: &str, shift: SeriesShift) -> Option<String> {
+    if shift.is_zero() {
+        return None;
+    }
+    let name = property_name(line)?.to_ascii_uppercase();
+    let (key, value) = split_content_line(line)?;
+    let shifted = match name.as_str() {
+        "EXDATE" | "RDATE" => value
+            .split(',')
+            .map(|value| shift_ics_value(value, shift))
+            .collect::<Vec<_>>()
+            .join(","),
+        "RRULE" => value
+            .split(';')
+            .map(|part| match part.split_once('=') {
+                Some((part_name, until)) if part_name.eq_ignore_ascii_case("UNTIL") => {
+                    format!("{part_name}={}", shift_ics_value(until, shift))
+                }
+                _ => part.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(";"),
+        _ => return None,
+    };
+    Some(format!("{key}:{shifted}"))
 }
 
 /// Shifts an iCalendar date or date-time property value by `shift`, preserving
@@ -3834,7 +3876,7 @@ END:VCALENDAR"#;
     }
 
     #[test]
-    fn editing_all_events_preserves_the_tzid_form_and_other_instances() {
+    fn editing_all_events_keeps_the_tzid_form_and_moves_exceptions_with_the_series() {
         let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nSUMMARY:Standup\r\nDTSTART;TZID=America/New_York:20260701T090000\r\nDTEND;TZID=America/New_York:20260701T093000\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID;TZID=America/New_York:20260708T090000\r\nSUMMARY:Moved one\r\nDTSTART;TZID=America/New_York:20260708T100000\r\nDTEND;TZID=America/New_York:20260708T103000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
         let updated = edit_master_series(ics, shift_of_hours(1), &series_draft("Renamed")).unwrap();
@@ -3842,10 +3884,20 @@ END:VCALENDAR"#;
         // Master shifted by an hour, in the same TZID form.
         assert!(updated.contains("DTSTART;TZID=America/New_York:20260701T100000"));
         assert!(updated.contains("SUMMARY:Renamed"));
-        // The already-customized instance is left exactly as it was.
-        assert!(updated.contains("RECURRENCE-ID;TZID=America/New_York:20260708T090000"));
+        // The customized instance still names an occurrence of the moved
+        // series, and keeps its own hour's offset from it, as the local store
+        // does. Left at 09:00 it would match nothing, and that week would show
+        // the series instance and the stray exception both.
+        assert!(
+            updated.contains("RECURRENCE-ID;TZID=America/New_York:20260708T100000\r\n"),
+            "{updated}"
+        );
         assert!(updated.contains("SUMMARY:Moved one"));
-        assert!(updated.contains("DTSTART;TZID=America/New_York:20260708T100000"));
+        assert!(
+            updated.contains("DTSTART;TZID=America/New_York:20260708T110000\r\n"),
+            "{updated}"
+        );
+        assert!(updated.contains("DTEND;TZID=America/New_York:20260708T113000\r\n"));
         assert_eq!(updated.matches("BEGIN:VEVENT").count(), 2);
     }
 

@@ -440,8 +440,19 @@ pub fn local_day_start(date: NaiveDate) -> DateTime<Local> {
 /// A zero-length span is left on its own day rather than backed off the
 /// calendar entirely.
 pub fn last_covered_day(start: DateTime<Local>, end: DateTime<Local>) -> NaiveDate {
+    last_covered_day_in(&Local, start, end)
+}
+
+/// [`last_covered_day`] in `tz`. An end exactly at the start of its day is
+/// exclusive, and that start is not always midnight: where the clocks skip
+/// midnight (Santiago, 2026-09-06) the day begins at 01:00.
+pub fn last_covered_day_in<Tz: TimeZone>(
+    tz: &Tz,
+    start: DateTime<Tz>,
+    end: DateTime<Tz>,
+) -> NaiveDate {
     let last = end.date_naive();
-    if end.time() == NaiveTime::MIN && end > start {
+    if end > start && end == day_start_in(tz, last) {
         return last - chrono::Duration::days(1);
     }
     last
@@ -652,6 +663,27 @@ mod tests {
             day_start_in(&tz, d(2017, 10, 15)).naive_local(),
             d(2017, 10, 15).and_hms_opt(1, 0, 0).unwrap()
         );
+    }
+
+    #[test]
+    fn santiago_skips_midnight_on_2026_09_06() {
+        let tz = chrono_tz::America::Santiago;
+        let start = day_start_in(&tz, d(2026, 9, 6));
+        assert_eq!(
+            start.naive_local(),
+            d(2026, 9, 6).and_hms_opt(1, 0, 0).unwrap(),
+            "exclusive all-day end is 01:00, which last_covered_day does not treat as exclusive"
+        );
+    }
+
+    #[test]
+    fn an_end_at_a_skipped_midnight_does_not_cover_that_day() {
+        // Santiago's day of 2026-09-06 starts at 01:00, so that is where an
+        // all-day event on the 5th ends.
+        let tz = chrono_tz::America::Santiago;
+        let start = day_start_in(&tz, d(2026, 9, 5));
+        let end = day_start_in(&tz, d(2026, 9, 6));
+        assert_eq!(last_covered_day_in(&tz, start, end), d(2026, 9, 5));
     }
 
     #[test]

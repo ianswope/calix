@@ -1015,7 +1015,7 @@ pub(crate) fn build(
                 return;
             };
             let Some(end) =
-                parse_datetime_in(&Local, &end_row.text(), all_day, shown.map(|event| &event.end))
+                parse_end_in(&Local, &end_row.text(), all_day, shown.map(|event| &event.end))
             else {
                 error_label.set_label(&invalid_date_message(all_day));
                 return;
@@ -1027,7 +1027,7 @@ pub(crate) fn build(
             }
             if end <= start {
                 error_label.set_label(if all_day {
-                    "The end date must be after the start date"
+                    "The end date can't be before the start date"
                 } else {
                     "The end time must be after the start time"
                 });
@@ -1301,7 +1301,47 @@ fn set_time_rows(
         "End (YYYY-MM-DD HH:MM)"
     });
     start_row.set_text(&start.format(format).to_string());
-    end_row.set_text(&end.format(format).to_string());
+    end_row.set_text(&if all_day {
+        all_day_end_field(&Local, &start, &end)
+    } else {
+        end.format(format).to_string()
+    });
+}
+
+/// What an all-day event's end field shows: the last day it is on. Storage
+/// keeps an exclusive end, the start of the day after, which the inspector
+/// already turns back into the last day; the editor names the same day.
+fn all_day_end_field<Tz: TimeZone>(tz: &Tz, start: &DateTime<Tz>, end: &DateTime<Tz>) -> String {
+    crate::date_util::last_covered_day_in(tz, start.clone(), end.clone())
+        .max(start.date_naive())
+        .format(DATE_FORMAT)
+        .to_string()
+}
+
+/// Reads the end field. An all-day end names the last day, so the event ends
+/// where the next day starts.
+fn parse_end_in<Tz: TimeZone>(
+    tz: &Tz,
+    text: &str,
+    all_day: bool,
+    shown: Option<&DateTime<Tz>>,
+) -> Option<DateTime<Tz>> {
+    if !all_day {
+        return parse_datetime_in(tz, text, false, shown);
+    }
+    let last = NaiveDate::parse_from_str(text.trim(), DATE_FORMAT).ok()?;
+    Some(crate::date_util::day_start_in(tz, last.succ_opt()?))
+}
+
+/// The last day a timed event becomes when it is switched to all-day: every
+/// day it touches, and at least its start day. An end at midnight does not
+/// reach into the day it opens.
+fn last_day_for_all_day(start_date: NaiveDate, end: NaiveDateTime) -> NaiveDate {
+    let mut last = end.date();
+    if end.time() == NaiveTime::MIN && last > start_date {
+        last = last.pred_opt().unwrap_or(last);
+    }
+    last.max(start_date)
 }
 
 fn switch_time_format(start_row: &adw::EntryRow, end_row: &adw::EntryRow, all_day: bool) {
@@ -1312,18 +1352,15 @@ fn switch_time_format(start_row: &adw::EntryRow, end_row: &adw::EntryRow, all_da
         let Some(end) = parse_datetime(&end_row.text(), false) else {
             return;
         };
-        let mut end_date = end.date_naive();
-        if end.time() != NaiveTime::MIN || end_date <= start.date_naive() {
-            end_date = end_date.succ_opt().unwrap_or(end_date);
-        }
+        let last = last_day_for_all_day(start.date_naive(), end.naive_local());
+        let Some(after) = last.succ_opt() else {
+            return;
+        };
         set_time_rows(
             start_row,
             end_row,
             start,
-            Local
-                .from_local_datetime(&end_date.and_time(NaiveTime::MIN))
-                .single()
-                .unwrap_or(end),
+            crate::date_util::day_start_in(&Local, after),
             true,
         );
     } else {
@@ -1335,7 +1372,8 @@ fn switch_time_format(start_row: &adw::EntryRow, end_row: &adw::EntryRow, all_da
         else {
             return;
         };
-        let timed_end_date = end_date.pred_opt().unwrap_or(end_date).max(start_date);
+        // The field names the last day, which is where the timed event ends.
+        let timed_end_date = end_date.max(start_date);
         let Some(start) = Local
             .from_local_datetime(&start_date.and_hms_opt(9, 0, 0).expect("valid time"))
             .single()
@@ -1971,6 +2009,57 @@ mod tests {
         // Retyped to another time, the old instant has no say.
         let moved = parse_datetime_in(&zone, "2026-11-01 09:00", false, Some(&second)).unwrap();
         assert_eq!(moved.to_utc().to_rfc3339(), "2026-11-01T14:00:00+00:00");
+    }
+
+    #[test]
+    fn an_all_day_end_field_names_the_last_day_and_saves_the_day_after() {
+        let zone = chrono_tz::America::Chicago;
+        let start =
+            crate::date_util::day_start_in(&zone, NaiveDate::from_ymd_opt(2026, 7, 1).unwrap());
+        let end =
+            crate::date_util::day_start_in(&zone, NaiveDate::from_ymd_opt(2026, 7, 4).unwrap());
+        // The inspector calls this July 1–3; the editor must too.
+        assert_eq!(all_day_end_field(&zone, &start, &end), "2026-07-03");
+        assert_eq!(parse_end_in(&zone, "2026-07-03", true, None), Some(end));
+    }
+
+    #[test]
+    fn a_one_day_all_day_event_has_the_same_start_and_end_date() {
+        let zone = chrono_tz::America::Chicago;
+        let start = parse_datetime_in(&zone, "2026-07-01", true, None).unwrap();
+        let end = parse_end_in(&zone, "2026-07-01", true, None).unwrap();
+        assert!(end > start);
+        assert_eq!(all_day_end_field(&zone, &start, &end), "2026-07-01");
+    }
+
+    #[test]
+    fn an_all_day_end_lands_on_the_next_days_start_where_midnight_is_skipped() {
+        let zone = chrono_tz::America::Santiago;
+        let end = parse_end_in(&zone, "2026-09-05", true, None).unwrap();
+        assert_eq!(
+            end.naive_local(),
+            NaiveDate::from_ymd_opt(2026, 9, 6)
+                .unwrap()
+                .and_hms_opt(1, 0, 0)
+                .unwrap()
+        );
+        let start = parse_datetime_in(&zone, "2026-09-05", true, None).unwrap();
+        assert_eq!(all_day_end_field(&zone, &start, &end), "2026-09-05");
+    }
+
+    #[test]
+    fn switching_a_timed_event_to_all_day_keeps_the_days_it_covers() {
+        let date = |day| NaiveDate::from_ymd_opt(2026, 7, day).unwrap();
+        // 09:00–10:00 on the 1st is the 1st, not the 1st and 2nd.
+        assert_eq!(
+            last_day_for_all_day(date(1), date(1).and_hms_opt(10, 0, 0).unwrap()),
+            date(1)
+        );
+        // Ending at midnight does not reach into that day.
+        assert_eq!(
+            last_day_for_all_day(date(1), date(3).and_hms_opt(0, 0, 0).unwrap()),
+            date(2)
+        );
     }
 
     #[test]

@@ -241,11 +241,47 @@ pub struct CalendarConnection {
 pub struct Store {
     conn: Connection,
     sync_revision: Cell<u64>,
+    /// The highest `local_write` stamp when this connection's sync began
+    /// fetching. `None` outside a sync, where nothing is held back.
+    sync_mark: Cell<Option<i64>>,
 }
 
 impl Store {
     /// Connection-local generation of committed sync changes. Account health
     /// writes do not advance it; callers compare before/after an account sync.
+    /// Marks the moment a sync starts downloading. What it then writes skips
+    /// any row this device wrote after that: the download predates the
+    /// write, so the write is newer than anything in it, and the next sync
+    /// fetches it back from the provider anyway.
+    pub(crate) fn begin_sync_fetch(&self) {
+        let mark = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(local_write), 0) FROM events",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(i64::MAX);
+        self.sync_mark.set(Some(mark));
+    }
+
+    /// The stamp a sync may overwrite up to.
+    fn sync_mark(&self) -> i64 {
+        self.sync_mark.get().unwrap_or(i64::MAX)
+    }
+
+    /// Records that this device just wrote row `id`, newer than any sync
+    /// already downloading. See [`Self::begin_sync_fetch`].
+    pub(crate) fn stamp_local_write(&self, id: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE events
+             SET local_write = (SELECT COALESCE(MAX(local_write), 0) + 1 FROM events)
+             WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn sync_revision(&self) -> u64 {
         self.sync_revision.get()
     }
@@ -349,11 +385,13 @@ impl Store {
             return Ok(Self {
                 conn: connection,
                 sync_revision: Cell::new(0),
+                sync_mark: Cell::new(None),
             });
         }
         Ok(Self {
             conn: connection,
             sync_revision: Cell::new(0),
+            sync_mark: Cell::new(None),
         })
     }
 
@@ -449,6 +487,7 @@ impl Store {
         // successful remote write. Sync upserts and prunes skip these rows so
         // an in-flight drag cannot be overwritten by a concurrent pull.
         ensure_column(&conn, "events", "local_edit", "INTEGER NOT NULL DEFAULT 0")?;
+        ensure_column(&conn, "events", "local_write", "INTEGER NOT NULL DEFAULT 0")?;
 
         conn.execute_batch(
             "
@@ -478,6 +517,8 @@ impl Store {
             CREATE UNIQUE INDEX IF NOT EXISTS events_series_occurrence
                 ON events(series_event_id, original_start)
                 WHERE series_event_id IS NOT NULL AND original_start IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS events_google_series_id
+                ON events(calendar_id, google_series_id) WHERE google_series_id IS NOT NULL;
             ",
         )?;
 
@@ -492,6 +533,7 @@ impl Store {
         let store = Store {
             conn,
             sync_revision: Cell::new(0),
+            sync_mark: Cell::new(None),
         };
         store.ensure_default_calendar()?;
         Ok(store)
@@ -1071,6 +1113,7 @@ impl Store {
                 draft.cancelled as i64,
             ],
         )?;
+        self.stamp_local_write(id)?;
         // Moving a series has to take its exceptions with it, or a date that
         // was replaced no longer lines up with the occurrence it replaced.
         if let Some(previous) = previous
@@ -1233,7 +1276,7 @@ impl Store {
             "UPDATE events SET attendees = ?1 WHERE id = ?2",
             params![attendees_to_json(attendees), id],
         )?;
-        Ok(())
+        self.stamp_local_write(id)
     }
 
     pub fn delete_event(&self, id: i64) -> rusqlite::Result<()> {
@@ -1441,20 +1484,34 @@ impl Store {
             "id_column is a trusted SQL identifier"
         );
         let inherit = inherit_reminder_from.unwrap_or(remote_id);
+        // Alerts are local and never come back from the provider, so a new
+        // occurrence takes them from the series. The master row is pruned once
+        // its start falls inside the sync window (expanded fetches never list
+        // it), so a sibling occurrence stands in: Google ones by
+        // `google_series_id`, CalDAV ones by their `href#` prefix. Both
+        // columns come from the same row, master first.
+        // Three lookups rather than one OR, so each can use an index; the
+        // `#`..`$` range is the `href#` prefix ('$' sorts right after '#').
+        let series_row = format!(
+            "FROM events WHERE id = COALESCE(
+                (SELECT id FROM events WHERE calendar_id = ?1 AND {id_column} = ?11),
+                (SELECT id FROM events
+                 WHERE calendar_id = ?1 AND google_series_id = ?11
+                 ORDER BY start_at DESC LIMIT 1),
+                (SELECT id FROM events
+                 WHERE calendar_id = ?1
+                   AND {id_column} > ?11 || '#' AND {id_column} < ?11 || '$'
+                 ORDER BY start_at DESC LIMIT 1))"
+        );
         let sql = format!(
             "INSERT INTO events (calendar_id, title, start_at, end_at, all_day, location, notes, {id_column}, attendees, reminder_minutes, google_series_id, additional_reminders)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                COALESCE(
-                    (SELECT reminder_minutes FROM events
-                     WHERE calendar_id = ?1
-                       AND {id_column} = ?11
-                       AND reminder_minutes IS NOT NULL
-                     LIMIT 1),
-                    ?10
-                ), ?12, COALESCE((SELECT additional_reminders FROM events WHERE calendar_id = ?1 AND {id_column} = ?11 LIMIT 1), ?13))
+                COALESCE((SELECT reminder_minutes {series_row}), ?10),
+                ?12,
+                COALESCE((SELECT additional_reminders {series_row}), ?13))
              ON CONFLICT(calendar_id, {id_column}) WHERE {id_column} IS NOT NULL
              DO UPDATE SET title = ?2, start_at = ?3, end_at = ?4, all_day = ?5, location = ?6, notes = ?7, attendees = ?9, google_series_id = ?12
-             WHERE local_edit = 0 AND (
+             WHERE local_edit = 0 AND local_write <= ?14 AND (
                  title IS NOT ?2 OR start_at IS NOT ?3 OR end_at IS NOT ?4
                  OR all_day IS NOT ?5 OR location IS NOT ?6 OR notes IS NOT ?7
                  OR attendees IS NOT ?9 OR google_series_id IS NOT ?12)
@@ -1479,6 +1536,7 @@ impl Store {
                     None
                 },
                 serde_json::to_string(&draft.additional_reminders).unwrap(),
+                self.sync_mark(),
             ],
             |row| row.get(0),
         );
@@ -1508,11 +1566,12 @@ impl Store {
                 "DELETE FROM events
                  WHERE calendar_id = ?1 AND google_event_id IS NOT NULL
                    AND start_at < ?2 AND end_at > ?3
-                   AND local_edit = 0",
+                   AND local_edit = 0 AND local_write <= ?4",
                 params![
                     calendar_id,
                     stored_timestamp(&range_end),
-                    stored_timestamp(&range_start)
+                    stored_timestamp(&range_start),
+                    self.sync_mark(),
                 ],
             )?;
             return Ok(());
@@ -1523,12 +1582,14 @@ impl Store {
             "DELETE FROM events
              WHERE calendar_id = ? AND google_event_id IS NOT NULL
                AND start_at < ? AND end_at > ?
-               AND local_edit = 0
+               AND local_edit = 0 AND local_write <= ?
                AND google_event_id NOT IN ({placeholders})"
         );
         let range_end = stored_timestamp(&range_end);
         let range_start = stored_timestamp(&range_start);
-        let mut params: Vec<&dyn rusqlite::ToSql> = vec![&calendar_id, &range_end, &range_start];
+        let mark = self.sync_mark();
+        let mut params: Vec<&dyn rusqlite::ToSql> =
+            vec![&calendar_id, &range_end, &range_start, &mark];
         params.extend(keep_google_ids.iter().map(|id| id as &dyn rusqlite::ToSql));
         self.conn.execute(&sql, params.as_slice())?;
         Ok(())
@@ -1553,11 +1614,13 @@ impl Store {
             "DELETE FROM events
              WHERE calendar_id = ? AND icloud_event_id IS NOT NULL
                AND start_at < ? AND end_at > ?
-               AND local_edit = 0",
+               AND local_edit = 0 AND local_write <= ?",
         );
         let range_end = stored_timestamp(&range_end);
         let range_start = stored_timestamp(&range_start);
-        let mut params: Vec<&dyn rusqlite::ToSql> = vec![&calendar_id, &range_end, &range_start];
+        let mark = self.sync_mark();
+        let mut params: Vec<&dyn rusqlite::ToSql> =
+            vec![&calendar_id, &range_end, &range_start, &mark];
 
         if !keep_icloud_ids.is_empty() {
             sql.push_str(&format!(
@@ -4283,6 +4346,194 @@ mod tests {
             events[0].google_event_id.as_deref(),
             Some("series-1_20260727T130000Z")
         );
+    }
+
+    #[test]
+    fn a_google_occurrence_synced_after_the_master_was_pruned_inherits_from_a_sibling() {
+        let store = Store::open_in_memory().unwrap();
+        let account_id = store
+            .upsert_google_account(
+                "person@example.com",
+                "person@example.com",
+                "google-refresh-token:person@example.com",
+            )
+            .unwrap();
+        let calendar_id = store
+            .upsert_google_calendar(account_id, "cal-abc", "Work", "#ff0000", true)
+            .unwrap();
+        let start = Local
+            .with_ymd_and_hms(2026, 7, 20, 9, 0, 0)
+            .single()
+            .unwrap();
+        let mut with_alert = draft("Standup", start, start + Duration::hours(1));
+        with_alert.reminder_minutes = Some(15);
+        store
+            .upsert_google_event(calendar_id, "series-1", &with_alert, &[])
+            .unwrap();
+        let first = start + Duration::days(7);
+        store
+            .upsert_google_event_from_series(
+                calendar_id,
+                "series-1_20260727T130000Z",
+                Some("series-1"),
+                &draft("Standup", first, first + Duration::hours(1)),
+                &[],
+            )
+            .unwrap();
+        store
+            .prune_google_events(
+                calendar_id,
+                &["series-1_20260727T130000Z".to_string()],
+                start - Duration::hours(1),
+                first + Duration::hours(2),
+            )
+            .unwrap();
+
+        // A later sync window reaches the next week; the master row is gone.
+        let next = first + Duration::days(7);
+        store
+            .upsert_google_event_from_series(
+                calendar_id,
+                "series-1_20260803T130000Z",
+                Some("series-1"),
+                &draft("Standup", next, next + Duration::hours(1)),
+                &[],
+            )
+            .unwrap();
+
+        let events = store
+            .events_between(next - Duration::hours(1), next + Duration::hours(2))
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].reminder_minutes, Some(15));
+    }
+
+    #[test]
+    fn a_caldav_occurrence_synced_after_the_master_was_pruned_inherits_from_a_sibling() {
+        let store = Store::open_in_memory().unwrap();
+        let account_id = store
+            .upsert_icloud_account(
+                "person@example.com",
+                "person@example.com",
+                "icloud-app-password:person@example.com",
+            )
+            .unwrap();
+        let calendar_id = store
+            .upsert_caldav_calendar(account_id, "/calendars/work/", "Work", "#ff9500", true)
+            .unwrap();
+        let start = Local
+            .with_ymd_and_hms(2026, 7, 20, 9, 0, 0)
+            .single()
+            .unwrap();
+        let href = "/calendars/work/standup.ics";
+        let mut with_alert = draft("Standup", start, start + Duration::hours(1));
+        with_alert.reminder_minutes = Some(15);
+        store
+            .upsert_caldav_event(calendar_id, href, &with_alert, &[])
+            .unwrap();
+        let first = start + Duration::days(7);
+        let first_id = format!("{href}#20260727T140000Z");
+        store
+            .upsert_caldav_event(
+                calendar_id,
+                &first_id,
+                &draft("Standup", first, first + Duration::hours(1)),
+                &[],
+            )
+            .unwrap();
+        store
+            .prune_caldav_events(
+                calendar_id,
+                std::slice::from_ref(&first_id),
+                &[],
+                start - Duration::hours(1),
+                first + Duration::hours(2),
+            )
+            .unwrap();
+
+        let next = first + Duration::days(7);
+        store
+            .upsert_caldav_event(
+                calendar_id,
+                &format!("{href}#20260803T140000Z"),
+                &draft("Standup", next, next + Duration::hours(1)),
+                &[],
+            )
+            .unwrap();
+
+        let events = store
+            .events_between(next - Duration::hours(1), next + Duration::hours(2))
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].reminder_minutes, Some(15));
+    }
+
+    fn google_calendar(store: &Store) -> i64 {
+        let account_id = store
+            .upsert_google_account(
+                "person@example.com",
+                "person@example.com",
+                "google-refresh-token:person@example.com",
+            )
+            .unwrap();
+        store
+            .upsert_google_calendar(account_id, "cal-abc", "Work", "#ff0000", true)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_sync_that_fetched_before_a_local_save_does_not_overwrite_it() {
+        let store = Store::open_in_memory().unwrap();
+        let calendar_id = google_calendar(&store);
+        let start = Local
+            .with_ymd_and_hms(2026, 7, 20, 9, 0, 0)
+            .single()
+            .unwrap();
+        let title_a = draft("Title A", start, start + Duration::hours(1));
+        let id = store
+            .upsert_google_event(calendar_id, "evt-1", &title_a, &[])
+            .unwrap();
+
+        // A background sync downloads A, then the editor saves B.
+        store.begin_sync_fetch();
+        let title_b = draft("Title B", start, start + Duration::hours(1));
+        store.update_event(id, &title_b).unwrap();
+        store
+            .upsert_google_event_from_series(calendar_id, "evt-1", None, &title_a, &[])
+            .unwrap();
+        assert_eq!(store.event_by_id(id).unwrap().unwrap().title, "Title B");
+
+        // A sync that fetched after the save takes what the provider says.
+        store.begin_sync_fetch();
+        let title_c = draft("Title C", start, start + Duration::hours(1));
+        store
+            .upsert_google_event_from_series(calendar_id, "evt-1", None, &title_c, &[])
+            .unwrap();
+        assert_eq!(store.event_by_id(id).unwrap().unwrap().title, "Title C");
+    }
+
+    #[test]
+    fn a_sync_that_fetched_before_an_event_was_created_does_not_prune_it() {
+        let store = Store::open_in_memory().unwrap();
+        let calendar_id = google_calendar(&store);
+        let start = Local
+            .with_ymd_and_hms(2026, 7, 20, 9, 0, 0)
+            .single()
+            .unwrap();
+
+        store.begin_sync_fetch();
+        let created = draft("New", start, start + Duration::hours(1));
+        let id = crate::undo::cache_remote_creation(&store, calendar_id, &created, true, "evt-new")
+            .unwrap();
+        store
+            .prune_google_events(
+                calendar_id,
+                &[],
+                start - Duration::days(1),
+                start + Duration::days(1),
+            )
+            .unwrap();
+        assert!(store.event_by_id(id).unwrap().is_some());
     }
 
     #[test]

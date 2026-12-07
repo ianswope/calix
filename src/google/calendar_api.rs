@@ -308,7 +308,15 @@ pub fn update_series(
     let url = event_url_notifying(calendar_id, series_id)?;
     let master: serde_json::Value =
         serde_json::from_str(&get(access_token, url.as_str())?).map_err(|e| e.to_string())?;
-    let exceptions = exception_events(access_token, calendar_id, &master)?;
+    let every_exception = exception_events(access_token, calendar_id, &master, true)?;
+    if let Some(refusal) = series_move_refusal(shift, &every_exception) {
+        return Err(refusal);
+    }
+    let exceptions = every_exception
+        .iter()
+        .filter(|event| event["status"].as_str() != Some("cancelled"))
+        .map(|event| event.to_string())
+        .collect();
     let patch = series_patch(&master, shift, draft)?;
     let mut request = crate::http::client()?
         .patch(url)
@@ -424,7 +432,10 @@ pub fn load_series(
     let Some(master) = get_event(access_token, calendar_id, series_id)? else {
         return Ok(None);
     };
-    let exceptions = exception_events(access_token, calendar_id, &master)?;
+    let exceptions = exception_events(access_token, calendar_id, &master, false)?
+        .into_iter()
+        .map(|event| event.to_string())
+        .collect();
     Ok(Some((master.to_string(), exceptions)))
 }
 
@@ -483,7 +494,8 @@ fn exception_events(
     access_token: &str,
     calendar_id: &str,
     master: &serde_json::Value,
-) -> Result<Vec<String>, String> {
+    with_deleted: bool,
+) -> Result<Vec<serde_json::Value>, String> {
     let Some(ical_uid) = master.get("iCalUID").and_then(|value| value.as_str()) else {
         return Ok(Vec::new());
     };
@@ -491,11 +503,27 @@ fn exception_events(
         .get("id")
         .and_then(|value| value.as_str())
         .unwrap_or("");
-    let events = list_events_by_ical_uid(access_token, calendar_id, ical_uid)?;
-    Ok(exceptions_of(master_id, &events)
-        .into_iter()
-        .map(|event| event.to_string())
-        .collect())
+    let events = list_events_by_ical_uid(access_token, calendar_id, ical_uid, with_deleted)?;
+    Ok(exceptions_of(master_id, &events))
+}
+
+/// Why an "all events" edit must not move this series, if it must not.
+///
+/// Google names each changed or deleted occurrence by its original start
+/// (`originalStartTime`), and a PATCH to the master leaves those where they
+/// were: a deleted week comes back at the new time and a retitled one shows as
+/// an ordinary instance. Calix cannot re-key them reliably, so a move waits for
+/// Google Calendar, which can. Retitling moves nothing, so it goes ahead.
+fn series_move_refusal(
+    shift: crate::caldav::SeriesShift,
+    exceptions: &[serde_json::Value],
+) -> Option<String> {
+    (!shift.is_zero() && !exceptions.is_empty()).then(|| {
+        "This series has occurrences that were changed or deleted one at a time. \
+         Move it in Google Calendar, which carries those along; you can still \
+         rename it here."
+            .to_string()
+    })
 }
 
 fn get_event(
@@ -523,10 +551,13 @@ fn get_event(
         .map_err(|e| e.to_string())
 }
 
+/// Every event sharing `ical_uid`. `with_deleted` also lists cancelled ones,
+/// which is how Google records an occurrence deleted from a series.
 fn list_events_by_ical_uid(
     access_token: &str,
     calendar_id: &str,
     ical_uid: &str,
+    with_deleted: bool,
 ) -> Result<Vec<serde_json::Value>, String> {
     let mut url = Url::parse("https://www.googleapis.com/calendar/v3/calendars")
         .map_err(|e| e.to_string())?;
@@ -538,6 +569,9 @@ fn list_events_by_ical_uid(
         .append_pair("iCalUID", ical_uid)
         .append_pair("singleEvents", "false")
         .append_pair("maxResults", "250");
+    if with_deleted {
+        url.query_pairs_mut().append_pair("showDeleted", "true");
+    }
     let mut events = Vec::new();
     let mut page_token: Option<String> = None;
     loop {
@@ -593,6 +627,22 @@ fn series_patch(
     // An expanded occurrence has no rule of its own. Preserve even rules Calix
     // cannot author, along with the master's exception dates and invitees.
     patch.as_object_mut().unwrap().remove("recurrence");
+    // ...but a moved series takes its UNTIL and exclusion dates along, which
+    // are named by the old start times. Sent only when that changes a line,
+    // so a rule with neither goes untouched.
+    if let Some(lines) = master["recurrence"].as_array() {
+        let shifted = lines
+            .iter()
+            .map(|line| {
+                let line = line.as_str().unwrap_or_default();
+                crate::caldav::shift_recurrence_property(line, shift)
+                    .unwrap_or_else(|| line.to_string())
+            })
+            .collect::<Vec<_>>();
+        if lines.iter().zip(&shifted).any(|(line, new)| line != new) {
+            patch["recurrence"] = serde_json::json!(shifted);
+        }
+    }
     let start: EventDateTime =
         serde_json::from_value(master["start"].clone()).map_err(|e| e.to_string())?;
     if let Some(date) = start.date {
@@ -893,6 +943,43 @@ mod tests {
             patch.get("recurrence").is_none(),
             "PATCH must preserve the provider's rule"
         );
+    }
+
+    #[test]
+    fn moving_a_google_series_takes_its_end_date_and_exclusions_along() {
+        let (mut master, draft) = series_fixture();
+        master["recurrence"] = serde_json::json!([
+            "RRULE:FREQ=WEEKLY;UNTIL=20260329T140000Z",
+            "EXDATE;TZID=America/New_York:20260308T090000"
+        ]);
+        let shift = crate::caldav::SeriesShift::between(
+            draft.start - chrono::Duration::hours(1),
+            draft.start,
+        );
+        let patch = series_patch(&master, shift, &draft).unwrap();
+        assert_eq!(
+            patch["recurrence"],
+            serde_json::json!([
+                "RRULE:FREQ=WEEKLY;UNTIL=20260329T150000Z",
+                "EXDATE;TZID=America/New_York:20260308T100000"
+            ])
+        );
+    }
+
+    #[test]
+    fn a_google_series_with_changed_or_deleted_occurrences_is_not_moved_here() {
+        let (_, draft) = series_fixture();
+        let moved = crate::caldav::SeriesShift::between(
+            draft.start - chrono::Duration::hours(1),
+            draft.start,
+        );
+        let unmoved = crate::caldav::SeriesShift::between(draft.start, draft.start);
+        let deleted = serde_json::json!({"id": "s_20260308T140000Z", "status": "cancelled"});
+
+        assert!(series_move_refusal(moved, std::slice::from_ref(&deleted)).is_some());
+        // Retitling the series moves no occurrence, so its exceptions still match.
+        assert!(series_move_refusal(unmoved, std::slice::from_ref(&deleted)).is_none());
+        assert!(series_move_refusal(moved, &[]).is_none());
     }
 
     #[test]
