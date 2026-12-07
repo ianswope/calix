@@ -13,6 +13,7 @@
 ### Fixed
 
 - Busy days in the year view and the sidebar month, and other accent-colored text, read on the theme's background again. Calix left that text color for libadwaita to work out, so a user `gtk.css` or a `GTK_THEME` setting could replace it, and on Kanagawa it came out black on a near-black sidebar. Calix now sets the accent, destructive, success and warning text colors itself, and darkens or lightens any that would fall below 4.5:1 on the background.
+- The sidebar's calendar list keeps its place when a calendar is shown or hidden, and when a sync refreshes the list. It used to jump back to the top. Keyboard focus stays on the calendar it was on.
 
 ## 0.10.0 — 2026-11-13
 

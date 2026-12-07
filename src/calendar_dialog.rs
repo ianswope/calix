@@ -56,13 +56,9 @@ pub fn build_list(store: Rc<Store>, on_changed: impl Fn() + 'static) -> gtk::Wid
         ));
     }
 
-    gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .hexpand(true)
-        .vexpand(true)
-        .child(&content)
-        .build()
-        .upcast()
+    // Unscrolled: the sidebar owns the scrolled window, so its position
+    // outlives every rebuild of what is in it.
+    content.upcast()
 }
 
 fn add_account_sections(
@@ -179,6 +175,9 @@ fn calendar_row(
         .build();
     row.set_title_lines(1);
     row.set_subtitle_lines(1);
+    // How the sidebar finds this calendar's row again after a rebuild, to
+    // hand focus back to it.
+    row.set_widget_name(&row_name(calendar.id));
 
     let swatch = gtk::DrawingArea::new();
     swatch.set_tooltip_text(Some(calendar.color.as_str()));
@@ -222,6 +221,11 @@ fn calendar_row(
     ));
 
     row
+}
+
+/// The widget name of a calendar's row in the list.
+pub fn row_name(calendar_id: i64) -> String {
+    format!("calendar-{calendar_id}")
 }
 
 /// GTK applies a Switch's new state unless `state-set` stops emission. A
