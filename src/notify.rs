@@ -1,7 +1,7 @@
 //! Event alerts: the reminder choices offered by the event dialog, which
 //! alerts come due in a tick window, and the notification text shown for
 //! them. Pure logic — the GTK wiring (the minute tick and
-//! `gio::Notification`) lives in `window.rs`.
+//! `gio::Notification`) lives in `window/mod.rs`.
 
 use crate::store::Event;
 use chrono::{DateTime, Duration, Local, NaiveDate};
