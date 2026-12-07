@@ -41,7 +41,22 @@ pub enum AuthError {
     StateMismatch,
     NoRefreshToken,
     RedirectTimedOut,
+    /// Google refused the OAuth client itself (`invalid_client` or
+    /// `unauthorized_client`): the saved client ID or secret is wrong.
+    ClientRejected,
     Keyring(keyring::Error),
+}
+
+impl AuthError {
+    /// Whether the saved OAuth client is the likely cause, so the place to fix
+    /// it should be offered. A timeout counts: Google answers an unknown
+    /// client ID with its own error page and never redirects back.
+    pub fn points_at_client(&self) -> bool {
+        matches!(
+            self,
+            AuthError::ClientRejected | AuthError::RedirectTimedOut
+        )
+    }
 }
 
 impl std::fmt::Display for AuthError {
@@ -66,8 +81,15 @@ impl std::fmt::Display for AuthError {
                 )
             }
             AuthError::RedirectTimedOut => {
-                write!(f, "Google sign-in timed out; connect Google Calendar again")
+                write!(
+                    f,
+                    "Google sign-in timed out. If Google showed an error page, the client ID may be wrong"
+                )
             }
+            AuthError::ClientRejected => write!(
+                f,
+                "Google didn't accept the OAuth client ID or secret — check them in Connect an account"
+            ),
             AuthError::Keyring(e) => write!(f, "couldn't access the system keyring: {e}"),
         }
     }
@@ -156,7 +178,7 @@ pub fn sign_in(config: &GoogleConfig) -> Result<SignInTokens, AuthError> {
         .exchange_code(code)
         .set_pkce_verifier(pkce_verifier)
         .request(&http_client)
-        .map_err(|e| AuthError::Oauth(e.to_string()))?;
+        .map_err(token_error)?;
 
     let refresh_token = token.refresh_token().ok_or(AuthError::NoRefreshToken)?;
 
@@ -195,29 +217,33 @@ pub fn get_access_token(
     let token = client
         .exchange_refresh_token(&RefreshToken::new(refresh_token))
         .request(&http_client)
-        .map_err(refresh_token_error)?;
+        .map_err(token_error)?;
 
     Ok(Some(token.access_token().secret().clone()))
 }
 
-/// Converts a refresh-token exchange error into an `AuthError`, logging the raw
-/// error to stderr so it stays diagnosable after the toast disappears. Google
-/// answers `invalid_grant` when the saved refresh token has been revoked or has
-/// expired (a Testing-mode OAuth client expires them after 7 days), so we
-/// surface that as a "reconnect" prompt rather than an opaque error code.
-fn refresh_token_error<RE>(
+/// Converts a token request error (code exchange or refresh) into an
+/// `AuthError`, logging the raw error to stderr so it stays diagnosable after
+/// the toast disappears. Google answers `invalid_grant` when the saved refresh
+/// token has been revoked or has expired (a Testing-mode OAuth client expires
+/// them after 7 days), and `invalid_client` when the client ID or secret is
+/// wrong. Each becomes a prompt to fix the right thing rather than an opaque
+/// error code.
+fn token_error<RE>(
     error: RequestTokenError<RE, StandardErrorResponse<BasicErrorResponseType>>,
 ) -> AuthError
 where
     RE: std::error::Error + 'static,
 {
-    eprintln!("calix: Google token refresh failed: {error}");
+    eprintln!("calix: Google token request failed: {error}");
     match &error {
-        RequestTokenError::ServerResponse(response)
-            if matches!(response.error(), BasicErrorResponseType::InvalidGrant) =>
-        {
-            AuthError::RefreshTokenRejected
-        }
+        RequestTokenError::ServerResponse(response) => match response.error() {
+            BasicErrorResponseType::InvalidGrant => AuthError::RefreshTokenRejected,
+            BasicErrorResponseType::InvalidClient | BasicErrorResponseType::UnauthorizedClient => {
+                AuthError::ClientRejected
+            }
+            _ => AuthError::Oauth(error.to_string()),
+        },
         _ => AuthError::Oauth(error.to_string()),
     }
 }
@@ -315,6 +341,50 @@ mod tests {
             .expect("non-blocking, as sign_in sets it");
         let port = listener.local_addr().expect("an address").port();
         (listener, port)
+    }
+
+    /// What the oauth2 crate hands back when Google answers a token request
+    /// with an error code.
+    fn google_said(
+        code: BasicErrorResponseType,
+    ) -> RequestTokenError<std::io::Error, StandardErrorResponse<BasicErrorResponseType>> {
+        RequestTokenError::ServerResponse(StandardErrorResponse::new(code, None, None))
+    }
+
+    #[test]
+    fn a_rejected_client_secret_is_reported_as_the_clients_fault() {
+        // A wrong secret gets as far as the code exchange, where Google
+        // answers invalid_client. Saying "rejected the request" left nothing
+        // to suggest the saved client was what needed changing.
+        for code in [
+            BasicErrorResponseType::InvalidClient,
+            BasicErrorResponseType::UnauthorizedClient,
+        ] {
+            let error = token_error(google_said(code));
+            assert!(matches!(error, AuthError::ClientRejected), "{error:?}");
+            assert!(error.points_at_client());
+        }
+    }
+
+    #[test]
+    fn an_expired_sign_in_is_still_the_accounts_fault_not_the_clients() {
+        let error = token_error(google_said(BasicErrorResponseType::InvalidGrant));
+        assert!(matches!(error, AuthError::RefreshTokenRejected));
+        assert!(!error.points_at_client());
+    }
+
+    #[test]
+    fn a_sign_in_that_never_comes_back_may_be_a_wrong_client_id() {
+        // Google shows its own error page for an unknown client ID and never
+        // redirects, so a timeout is the only symptom Calix sees.
+        assert!(AuthError::RedirectTimedOut.points_at_client());
+        assert!(
+            AuthError::RedirectTimedOut
+                .to_string()
+                .contains("client ID")
+        );
+        assert!(!AuthError::StateMismatch.points_at_client());
+        assert!(!AuthError::NoRefreshToken.points_at_client());
     }
 
     #[test]

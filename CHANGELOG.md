@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- A saved Google OAuth client can be corrected from the app. **Connect an account** lists **Google OAuth client** once one is saved, and a sign-in that fails because of the client offers **Edit client** on its message. Before, a mistyped client ID or secret could only be fixed in `config.toml`.
+
+### Changed
+
+- When Google turns down the client ID or secret, Calix says that the client is the problem, instead of reporting a rejected request. A sign-in that times out mentions that a wrong client ID can cause it, since Google then shows its own error page and never returns to Calix.
+
 ### Fixed
 
 - Busy days in the year view and the sidebar month, and other accent-colored text, read on the theme's background again. Calix left that text color for libadwaita to work out, so a user `gtk.css` or a `GTK_THEME` setting could replace it, and on Kanagawa it came out black on a near-black sidebar. Calix now sets the accent, destructive, success and warning text colors itself, and darkens or lightens any that would fall below 4.5:1 on the background.
