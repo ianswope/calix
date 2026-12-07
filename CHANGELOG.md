@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Busy days in the year view and the sidebar month, and other accent-colored text, read on the theme's background again. Calix left that text color for libadwaita to work out, so a user `gtk.css` or a `GTK_THEME` setting could replace it, and on Kanagawa it came out black on a near-black sidebar. Calix now sets the accent, destructive, success and warning text colors itself, and darkens or lightens any that would fall below 4.5:1 on the background.
+
 ## 0.10.0 — 2026-11-13
 
 Calix recolors when you switch Omarchy themes, and times follow the system's
