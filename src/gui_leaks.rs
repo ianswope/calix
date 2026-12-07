@@ -973,6 +973,81 @@ fn dropping_a_widget_tree_frees_every_widget_in_it() {
         "sidebar folding:\n  {}",
         wrong.join("\n  ")
     );
+
+    // Last: it loads the app's stylesheet for the rest of the process.
+    let wrong = edit_label_in_a_popover_opened_from_an_event();
+    assert!(wrong.is_empty(), "event popover:\n  {}", wrong.join("\n  "));
+}
+
+/// The popover is a CSS child of the event it was opened from, so a rule for
+/// the event's own title must not reach the popover's buttons. On Kanagawa,
+/// where the accent is the text color, it turned Edit's label the color of
+/// its own fill (#41).
+fn edit_label_in_a_popover_opened_from_an_event() -> Vec<String> {
+    crate::style::load();
+    let rgb = |widget: &gtk::Widget| {
+        let color = widget.color();
+        (
+            (color.red() * 255.0).round() as u8,
+            (color.green() * 255.0).round() as u8,
+            (color.blue() * 255.0).round() as u8,
+        )
+    };
+    let day = NaiveDate::from_ymd_opt(2026, 9, 1).expect("a real date");
+    let timed = event(1, at(2026, 9, 1, 9), at(2026, 9, 1, 10), false);
+    let mut wrong = Vec::new();
+    for class in ["event-block", "event-chip"] {
+        let block = crate::views::event_widget::event_button(&timed, day, class, 40);
+        let window = gtk::Window::new();
+        window.set_child(Some(&block));
+        window.present();
+        drain();
+        let store = Rc::new(Store::open_in_memory().expect("an in-memory database"));
+        crate::event_popover::open(
+            &block,
+            &timed,
+            Rc::new(|_| {}),
+            store,
+            None,
+            Rc::new(|| {}),
+            Rc::new(|| {}),
+        );
+        drain();
+        let edit = alive(block.upcast_ref())
+            .into_iter()
+            .filter_map(|widget| widget.downcast::<gtk::Button>().ok())
+            .find(|button| button.label().as_deref() == Some("Edit"));
+        match edit.and_then(|edit| Some((edit.child()?, edit))) {
+            Some((label, edit)) if rgb(&label) != rgb(edit.upcast_ref()) => wrong.push(format!(
+                "from an {class}, Edit's label is {:?} on a button whose text is {:?}",
+                rgb(&label),
+                rgb(edit.upcast_ref())
+            )),
+            Some(_) => {}
+            None => wrong.push(format!(
+                "no Edit button in a popover opened from an {class}"
+            )),
+        }
+        // The rule still reaches the event's own title, which keeps the text
+        // color while the block is pressed.
+        block.set_state_flags(gtk::StateFlags::ACTIVE, false);
+        drain();
+        let title = alive(block.upcast_ref()).into_iter().find(|widget| {
+            widget.is::<gtk::Label>() && widget.ancestor(gtk::Popover::static_type()).is_none()
+        });
+        match title {
+            Some(title) if rgb(&title) != rgb(window.upcast_ref()) => wrong.push(format!(
+                "a pressed {class}'s title is {:?}, not the text color {:?}",
+                rgb(&title),
+                rgb(window.upcast_ref())
+            )),
+            Some(_) => {}
+            None => wrong.push(format!("no title label in the {class}")),
+        }
+        window.destroy();
+        drain();
+    }
+    wrong
 }
 
 /// Folding one account in the sidebar leaves the others open, and a sync
