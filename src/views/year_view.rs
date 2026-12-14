@@ -77,7 +77,7 @@ pub fn build(anchor: NaiveDate, events: &[Event], on_pick: Rc<dyn Fn(NaiveDate)>
 }
 
 /// One month as a compact, clickable day grid, without a title: the year view
-/// labels each month, and the sidebar mini month has its own header.
+/// labels each month above it.
 pub(crate) fn month_thumbnail(
     month: NaiveDate,
     events: &[Event],

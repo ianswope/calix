@@ -311,7 +311,7 @@ The left sidebar lists local calendars, synced Google/iCloud/CalDAV calendars, a
 
 **Year view** shows the twelve months as thumbnails with busy days weighted; clicking a day opens it in Day view. Swiping or the arrows move a whole year at a time.
 
-The calendar button in the header toggles the sidebar, which opens with a mini month for jumping to a date — its arrows move the calendar a month at a time, and clicking a day goes there without changing the view mode. The sidebar has one **Connect an account** action, a refresh button, and an account center for retrying sync, updating sign-in details, and disconnecting accounts.
+The calendar button in the header toggles the sidebar, which has one **Connect an account** action, a refresh button, and an account center for retrying sync, updating sign-in details, and disconnecting accounts.
 
 ### Working with events
 
@@ -407,7 +407,6 @@ than guessing from an empty list.
 
 - [x] Swipeable month/week grid
 - [x] Year view — twelve month thumbnails, busy days weighted, click a day to open it
-- [x] Sidebar mini month for jumping to a date
 - [x] Local event storage (SQLite) + create/edit events
 - [x] Google sign-in (OAuth + PKCE, verified by fetching the calendar list)
 - [x] Pull Google events from multiple Google accounts into the month/week grid (one-way sync)

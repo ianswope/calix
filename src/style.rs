@@ -113,8 +113,7 @@ row:selected {
 /* Year view. A thumbnail is read as a shape rather than a list, so the
    day buttons shed their padding and a busy day is weighted instead of
    dotted — at this size a dot is indistinguishable from an artifact. */
-.year-month button,
-.mini-month button {
+.year-month button {
     padding: 0;
     min-width: 22px;
     min-height: 20px;
@@ -123,13 +122,6 @@ row:selected {
 .year-day-busy {
     font-weight: bold;
     color: @accent_color;
-}
-
-/* The sidebar's mini month reuses the year thumbnail, so it inherits the
-   rules above; this only gives it breathing room and a separating line. */
-.mini-month {
-    padding: 10px 12px;
-    border-bottom: 1px solid @borders;
 }
 
 .selected-slot {

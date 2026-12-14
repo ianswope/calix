@@ -1008,7 +1008,7 @@ fn dropping_a_widget_tree_frees_every_widget_in_it() {
     }
 
     // The window's own state is the other half of the problem: `Ui` holds the
-    // carousel, the sidebar and the mini month, and each of those carries
+    // carousel and the sidebar, and each of those carries
     // handlers that hold the `Ui` back. Nothing frees either side, so in
     // background mode a closed-and-reopened window leaves the old `Ui` — and
     // its sync, alert and clock timers — running for the life of the process.
