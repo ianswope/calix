@@ -667,7 +667,13 @@ pub(crate) fn build(
     ));
     let calendar_name = editing
         .as_ref()
-        .map(|event| event.calendar_name.clone())
+        .map(|event| {
+            crate::provider::calendar_label(
+                &event.calendar_name,
+                event.account_provider.as_deref(),
+                event.account_provider_id.as_deref(),
+            )
+        })
         .unwrap_or_else(|| "Local".to_string());
     let target_names: Vec<String> = create_targets
         .iter()

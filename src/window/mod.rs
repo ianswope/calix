@@ -39,6 +39,9 @@ use crate::views::EditFn;
 mod account_sync;
 mod accounts;
 mod carousel;
+mod imports;
+#[cfg(test)]
+pub(crate) use imports::import_button_opens_a_file_picker;
 mod keys;
 mod moves;
 #[cfg(test)]
@@ -1927,6 +1930,7 @@ fn build(app: &adw::Application, date: Option<NaiveDate>, show_window: bool) {
     header.pack_end(&new_event_button);
     header.pack_end(&search_button);
     header.pack_end(&calendars_button);
+    header.pack_end(&imports::button(&ui));
 
     let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
     paned.set_start_child(Some(&calendar_sidebar));
@@ -1947,6 +1951,8 @@ fn build(app: &adw::Application, date: Option<NaiveDate>, show_window: bool) {
         .default_height(750)
         .content(&ui.toast_overlay)
         .build();
+
+    imports::connect_drop(&window, &ui);
 
     window.connect_close_request(|window| {
         if hide_window_instead_of_destroying(session_keeps_running()) {
@@ -2900,6 +2906,11 @@ fn create_targets(ui: &Rc<Ui>) -> Vec<event_dialog::TargetChoice> {
         .filter(|calendar| !subscription::is_read_only(calendar.provider.as_deref()))
         .map(|calendar| {
             let visible = calendar.visible;
+            let name = provider::calendar_label(
+                &calendar.name,
+                calendar.provider.as_deref(),
+                calendar.provider_account_id.as_deref(),
+            );
             let target = match calendar.provider.as_deref() {
                 Some("google") => match (
                     ui.config.borrow().google.clone(),
@@ -2909,7 +2920,7 @@ fn create_targets(ui: &Rc<Ui>) -> Vec<event_dialog::TargetChoice> {
                     (Some(config), Some(token_key), Some(google_calendar_id)) => {
                         event_dialog::CreateTarget::Google {
                             calendar_id: calendar.id,
-                            name: calendar.name,
+                            name,
                             config,
                             token_key,
                             google_calendar_id,
@@ -2917,7 +2928,7 @@ fn create_targets(ui: &Rc<Ui>) -> Vec<event_dialog::TargetChoice> {
                     }
                     _ => event_dialog::CreateTarget::Unavailable {
                         calendar_id: calendar.id,
-                        name: calendar.name,
+                        name,
                         error: "Google calendar is not configured on this machine".to_string(),
                     },
                 },
@@ -2930,7 +2941,7 @@ fn create_targets(ui: &Rc<Ui>) -> Vec<event_dialog::TargetChoice> {
                     (Some(username), Some(token_key), Some(calendar_href), Ok(base_url)) => {
                         event_dialog::CreateTarget::Caldav {
                             calendar_id: calendar.id,
-                            name: calendar.name,
+                            name,
                             base_url,
                             username,
                             token_key,
@@ -2939,13 +2950,13 @@ fn create_targets(ui: &Rc<Ui>) -> Vec<event_dialog::TargetChoice> {
                     }
                     _ => event_dialog::CreateTarget::Unavailable {
                         calendar_id: calendar.id,
-                        name: calendar.name,
+                        name,
                         error: "CalDAV calendar is missing sync metadata".to_string(),
                     },
                 },
                 _ => event_dialog::CreateTarget::Local {
                     calendar_id: calendar.id,
-                    name: calendar.name,
+                    name,
                 },
             };
             event_dialog::TargetChoice { target, visible }

@@ -20,6 +20,7 @@ pub mod date_util;
 pub mod google;
 pub mod http;
 pub mod icloud;
+pub mod ics_import;
 pub mod notify;
 pub mod omarchy;
 pub mod places;
@@ -37,6 +38,8 @@ mod calendar_dialog;
 mod event_dialog;
 #[cfg(feature = "gui")]
 mod event_popover;
+#[cfg(feature = "gui")]
+mod import_dialog;
 #[cfg(feature = "gui")]
 mod locale;
 #[cfg(feature = "gui")]

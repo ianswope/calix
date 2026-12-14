@@ -596,6 +596,57 @@ fn local_target() -> Vec<TargetChoice> {
     }]
 }
 
+fn import_document() -> crate::subscription::SubscribedDocument {
+    crate::ics_import::parse("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:import-test\r\nDTSTART:20260901T150000Z\r\nDTEND:20260901T160000Z\r\nSUMMARY:Imported lunch\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").unwrap()
+}
+
+fn importing_uses_the_selected_calendar_and_reports_unavailable_targets() {
+    let store = Rc::new(Store::open_in_memory().unwrap());
+    let saved = Rc::new(std::cell::Cell::new(0));
+    let count = saved.clone();
+    let dialog = crate::import_dialog::build(
+        store.clone(),
+        vec![
+            CreateTarget::Unavailable {
+                calendar_id: 99,
+                name: "Family · Google · me@example.com".into(),
+                error: "Account unavailable".into(),
+            },
+            CreateTarget::Local {
+                calendar_id: store.default_calendar_id(),
+                name: "Family · On My Computer".into(),
+            },
+        ],
+        import_document(),
+        "lunch.ics",
+        move |_, n| count.set(n),
+        |_| {},
+    );
+    let window = gtk::Window::new();
+    dialog.present(Some(&window));
+    let widgets = alive(dialog.upcast_ref());
+    let picker = combo(&widgets, "Destination calendar");
+    let import = button_labeled(&widgets, "Import");
+    import.emit_clicked();
+    assert_eq!(saved.get(), 0);
+    assert!(widgets.iter().any(|widget| {
+        widget
+            .downcast_ref::<gtk::Label>()
+            .is_some_and(|label| label.text() == "Account unavailable")
+    }));
+    picker.set_selected(1);
+    import.emit_clicked();
+    assert_eq!(saved.get(), 1);
+    let events = store
+        .events_between(at(2026, 9, 1, 0), at(2026, 9, 2, 0))
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].calendar_id, store.default_calendar_id());
+    assert_eq!(events[0].title, "Imported lunch");
+    window.destroy();
+    drain();
+}
+
 #[test]
 #[ignore = "needs a display: cargo test gui_leaks -- --ignored"]
 fn dropping_a_widget_tree_frees_every_widget_in_it() {
@@ -605,6 +656,11 @@ fn dropping_a_widget_tree_frees_every_widget_in_it() {
     // with it in place and must still be freed.
     crate::pointer::install();
     saving_a_custom_repeat_stores_the_rule_the_dialog_described();
+    importing_uses_the_selected_calendar_and_reports_unavailable_targets();
+    assert!(
+        crate::window::import_button_opens_a_file_picker(),
+        "clicking Import must immediately present a file picker inside Calix"
+    );
     let store = Rc::new(Store::open_in_memory().expect("an in-memory database"));
 
     let day = NaiveDate::from_ymd_opt(2026, 9, 1).expect("a real date");
@@ -656,6 +712,23 @@ fn dropping_a_widget_tree_frees_every_widget_in_it() {
     let (invited, remote) = invitation(4, at(2026, 9, 1, 9));
 
     let scenarios: Vec<Scenario> = vec![
+        ("ICS import dialog", {
+            let store = store.clone();
+            Box::new(move || {
+                crate::import_dialog::build(
+                    store,
+                    local_target()
+                        .into_iter()
+                        .map(|choice| choice.target)
+                        .collect(),
+                    import_document(),
+                    "lunch.ics",
+                    |_, _| {},
+                    |_| {},
+                )
+                .upcast()
+            })
+        }),
         ("month page", {
             let events = vec![timed.clone(), all_day.clone(), series.clone()];
             Box::new(move || month_view::build(day, &events, actions()))

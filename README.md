@@ -62,6 +62,20 @@ retry, update credentials, or disconnect. If local storage cannot be opened,
 Calix protects the data and offers recovery and diagnostic actions instead of
 silently failing.
 
+### Import an ICS file
+
+Use **Import an ICS file** in the header, or drop a `.ics` file onto the window.
+Choose the destination calendar and press **Import**. Calendar choices show the
+provider and account, so calendars with the same name are easy to distinguish.
+Imports create copies; importing the same file again creates duplicates. Guest
+invitations are not sent.
+
+Local, Google, iCloud, and other CalDAV calendars accept imports. Recurring
+events with moved or excluded occurrences currently require a local calendar.
+Unreadable events and unsupported recurrence rules are reported before anything
+is saved. If an online import stops partway through, the dialog reports how many
+events were saved.
+
 <details>
   <summary><strong>See the week view</strong></summary>
 

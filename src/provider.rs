@@ -50,6 +50,26 @@ pub const WEBCAL: Provider = Provider {
 /// Every provider, in the order their controls appear in the sidebar.
 pub const ALL: [Provider; 4] = [GOOGLE, ICLOUD, CALDAV, WEBCAL];
 
+/// Provider and account identity for a calendar row or picker. Subscription
+/// URLs can contain private tokens, so never repeat them in these labels.
+pub fn calendar_source(provider: Option<&str>, account: Option<&str>) -> String {
+    let Some(provider) = provider else {
+        return "On My Computer".to_string();
+    };
+    let label = match provider {
+        "icloud" => "Apple iCloud",
+        other => Provider::label_for_key(other),
+    };
+    match account.map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) if provider != "webcal" => format!("{label} · {id}"),
+        _ => label.to_string(),
+    }
+}
+
+pub fn calendar_label(name: &str, provider: Option<&str>, account: Option<&str>) -> String {
+    format!("{name} · {}", calendar_source(provider, account))
+}
+
 impl Provider {
     /// The provider for a stored `accounts.provider` value.
     pub fn from_key(key: &str) -> Option<Provider> {
@@ -109,6 +129,31 @@ impl Provider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calendar_labels_identify_the_provider_and_account_even_when_names_match() {
+        assert_eq!(
+            calendar_label("Family", Some("google"), Some("me@gmail.com")),
+            "Family · Google · me@gmail.com"
+        );
+        assert_eq!(
+            calendar_label("Family", Some("icloud"), Some("me@icloud.com")),
+            "Family · Apple iCloud · me@icloud.com"
+        );
+        assert_eq!(
+            calendar_label("Family", None, None),
+            "Family · On My Computer"
+        );
+        assert_eq!(
+            calendar_source(Some("caldav"), Some(" me@example.com ")),
+            "CalDAV · me@example.com"
+        );
+        assert_eq!(
+            calendar_source(Some("webcal"), Some("https://example.com/private-token")),
+            "Subscription"
+        );
+        assert_eq!(calendar_source(Some("google"), Some(" ")), "Google");
+    }
 
     #[test]
     fn a_stored_provider_value_maps_to_its_provider() {

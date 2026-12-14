@@ -101,12 +101,10 @@ fn add_account_sections(
                 group.add(&calendar_group(
                     SidebarGroup::Account(account.id),
                     &account.display_name,
-                    match provider {
-                        "google" => "Google Calendar",
-                        "icloud" => "Apple iCloud calendar",
-                        "webcal" => "Subscribed calendar",
-                        _ => "Online calendar",
-                    },
+                    &crate::provider::calendar_source(
+                        Some(provider),
+                        Some(&account.provider_account_id),
+                    ),
                     calendars,
                     store.clone(),
                     on_changed.clone(),
@@ -180,7 +178,7 @@ fn calendar_row(
 ) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title(gtk::glib::markup_escape_text(calendar.name.as_str()))
-        .subtitle(calendar_kind)
+        .subtitle(gtk::glib::markup_escape_text(calendar_kind))
         .build();
     row.set_title_lines(1);
     row.set_subtitle_lines(1);

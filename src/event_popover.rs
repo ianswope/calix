@@ -280,7 +280,13 @@ pub(crate) fn build(
         cr.arc(radius, radius, radius, 0.0, std::f64::consts::TAU);
         let _ = cr.fill();
     });
-    let calendar_name = gtk::Label::new(Some(&event.calendar_name));
+    let calendar_name = gtk::Label::new(Some(&crate::provider::calendar_label(
+        &event.calendar_name,
+        event.account_provider.as_deref(),
+        event.account_provider_id.as_deref(),
+    )));
+    calendar_name.set_wrap(true);
+    calendar_name.set_max_width_chars(POPOVER_WIDTH_CHARS);
     calendar_name.add_css_class("dim-label");
     calendar_name.set_xalign(0.0);
     calendar_row.append(&swatch);
