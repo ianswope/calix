@@ -94,7 +94,7 @@ events were saved.
   </picture>
 </details>
 
-See [what changed in Calix 0.12.0](CHANGELOG.md).
+See [what changed in Calix 0.13.0](CHANGELOG.md).
 
 ## Install (recommended)
 

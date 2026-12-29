@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.13.0 — 2026-12-29
+
+An .ics file can be imported into a calendar you choose, including one on
+Google, iCloud or CalDAV. The sidebar no longer keeps a mini month. Opening
+the laptop no longer stacks a failed-sync message for every account.
+
+### Added
+
+- An Import button in the header, or dropping a .ics file on the window, opens a picker for the destination calendar. The whole file is checked before anything is saved; unreadable events and unsupported recurrence rules are reported up front.
+- Local, Google, iCloud and other CalDAV calendars accept imports. Recurring events with moved or excluded occurrences still need a local calendar. An online import that stops partway reports how many events were saved.
+- Calendar names in pickers and the event popover show their provider and account, so two calendars called "Family" can be told apart. Subscription URLs are never shown, since they can carry private tokens.
+
+### Changed
+
+- The sidebar no longer shows a mini month. It took a fixed block of the sidebar and did not scroll away with the account list. The year view still jumps to a date.
+
+### Fixed
+
+- Opening the laptop no longer stacks a "failed to sync" message for every account. Those were automatic syncs that ran before the network was back, and each one carried an Accounts button, so it looked as if every account had to be added again. Calix waits for the network, retries quietly for a little while, and only stays on screen when a sign-in or password actually needs updating. Accounts says "Couldn't reach the server. Calix will try again."
+- A save made while a sync is downloading is no longer overwritten, and an event created in that window is no longer pruned. New occurrences of a series keep a reminder after the series master has been pruned.
+- A stale undo or redo drops the change it started on, not one recorded while it was out. A drag or cut waits while an undo or redo is still on the provider.
+- Moving all events of a CalDAV series moves each changed occurrence's times with it. A Google series move carries the rule's end and excluded dates, and is refused when the series has changed or deleted instances a master update would leave on the old times.
+- The shared HTTP client refuses a redirect from HTTPS to plain HTTP, and sends no Referer. Updating the password of an HTTP CalDAV account keeps HTTP allowed.
+- The login entry quotes the program path, and a path with a line break is refused.
+- The empty part of overlapping events selects the hour under it and creates an event on double-click. The all-day end field names the last day. Grid shortcuts are ignored while a popover has focus.
+- The import button opens Calix's own file chooser, because the desktop portal chooser failed without showing a window.
+
 ## 0.12.0 — 2026-12-07
 
 Calix gets ready for Flathub. Its app ID is now `com.smallswope.Calix`, and

@@ -38,15 +38,15 @@
   <screenshots>
     <screenshot type="default">
       <caption>Month view</caption>
-      <image>https://raw.githubusercontent.com/ianswope/calix/v0.12.0/docs/screenshots/month.png</image>
+      <image>https://raw.githubusercontent.com/ianswope/calix/v0.13.0/docs/screenshots/month.png</image>
     </screenshot>
     <screenshot>
       <caption>Week view</caption>
-      <image>https://raw.githubusercontent.com/ianswope/calix/v0.12.0/docs/screenshots/week.png</image>
+      <image>https://raw.githubusercontent.com/ianswope/calix/v0.13.0/docs/screenshots/week.png</image>
     </screenshot>
     <screenshot>
       <caption>Year view</caption>
-      <image>https://raw.githubusercontent.com/ianswope/calix/v0.12.0/docs/screenshots/year.png</image>
+      <image>https://raw.githubusercontent.com/ianswope/calix/v0.13.0/docs/screenshots/year.png</image>
     </screenshot>
   </screenshots>
 
@@ -58,6 +58,24 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.13.0" date="2026-12-29">
+      <description>
+        <p>
+          An .ics file can be imported into a calendar you choose, including
+          one on Google, iCloud or CalDAV. The sidebar no longer keeps a mini
+          month.
+        </p>
+        <p>
+          Opening the laptop no longer stacks a failed-sync message for every
+          account. Calix waits for the network and only stays on screen when a
+          sign-in or password needs updating.
+        </p>
+        <p>
+          A save made during a sync is no longer overwritten, and moving a
+          repeating event keeps its exceptions.
+        </p>
+      </description>
+    </release>
     <release version="0.12.0" date="2026-12-07">
       <description>
         <p>
