@@ -1406,6 +1406,9 @@ thread_local! {
     /// The logind resume subscription is process-wide; a second `build`
     /// must not `mem::forget` another one.
     static LOGIND_SUBSCRIBED: Cell<bool> = const { Cell::new(false) };
+    /// The network monitor is process-wide too. One handler, or a second
+    /// window would sync twice every time the connection returned.
+    static NETWORK_SUBSCRIBED: Cell<bool> = const { Cell::new(false) };
     /// Set when this process started as the background alert process, so
     /// closing the window hides it rather than destroying the session.
     static BACKGROUND_SESSION: Cell<bool> = const { Cell::new(false) };
@@ -1430,7 +1433,7 @@ fn hide_window_instead_of_destroying(keep_running: bool) -> bool {
     keep_running
 }
 
-fn should_subscribe_to_logind(already_subscribed: bool) -> bool {
+fn subscribe_once(already_subscribed: bool) -> bool {
     !already_subscribed
 }
 
@@ -1755,14 +1758,15 @@ fn build(app: &adw::Application, date: Option<NaiveDate>, show_window: bool) {
 
     // Refresh from every connected account as soon as the window is up, then
     // keep the grid fresh with a periodic background re-sync while the app
-    // stays open. Both passes are quiet on success (errors still toast) so they
-    // don't nag; `sync_connected_accounts` touches only providers that have an
-    // account and aren't already mid-sync. The launch pass is deferred a beat
-    // so the window paints first.
+    // stays open. Both passes are quiet on success. A network failure is quiet
+    // too: the launch pass retries for a while, and the quarter-hour pass
+    // waits for the next one, so a closed laptop does not toast once per
+    // account. A sign-in or password problem still toasts. The launch pass is
+    // deferred a beat so the window paints first.
     let launch_sync = schedule_launch_sync(clone!(
         #[strong]
         ui,
-        move || sync_connected_accounts(&ui)
+        move || sync_connected_accounts_patient(&ui)
     ));
     let periodic_sync = Cell::new(Some(glib::timeout_add_seconds_local(
         15 * 60,
@@ -1788,7 +1792,7 @@ fn build(app: &adw::Application, date: Option<NaiveDate>, show_window: bool) {
     // a background sync. gio speaks D-Bus, so this needs no new dependency; the
     // shared system-bus connection is kept alive by gio for the process's life,
     // which keeps the subscription live.
-    if should_subscribe_to_logind(LOGIND_SUBSCRIBED.with(Cell::get)) {
+    if subscribe_once(LOGIND_SUBSCRIBED.with(Cell::get)) {
         LOGIND_SUBSCRIBED.with(|flag| flag.set(true));
         if let Ok(system_bus) = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE) {
             let resume_app = app.clone();
@@ -1816,7 +1820,10 @@ fn build(app: &adw::Application, date: Option<NaiveDate>, show_window: bool) {
                         return;
                     };
                     ui.tick_clock();
-                    sync_connected_accounts(&ui);
+                    // Patient: the network is often not actually up yet, even
+                    // when the monitor still says it is. A failure here retries
+                    // quietly instead of toasting every account.
+                    sync_connected_accounts_patient(&ui);
                     sweep_due_alerts(&ui, &resume_app);
                 },
             );
@@ -1824,6 +1831,22 @@ fn build(app: &adw::Application, date: Option<NaiveDate>, show_window: bool) {
             // process and leaked so a later rebuild cannot stack another.
             std::mem::forget(subscription);
         }
+    }
+
+    // When the monitor knows the network is down, the resume sync above does
+    // not start. This runs it once the connection is actually back. One
+    // handler per process, so a rebuilt window cannot stack another.
+    if subscribe_once(NETWORK_SUBSCRIBED.with(Cell::get)) {
+        NETWORK_SUBSCRIBED.with(|flag| flag.set(true));
+        gio::NetworkMonitor::default().connect_network_changed(move |_, available| {
+            if !sync::automatic_sync_runs(available) {
+                return;
+            }
+            let Some(ui) = LIVE_UI.with(|live| live.borrow().clone()) else {
+                return;
+            };
+            sync_when_network_returns(&ui);
+        });
     }
 
     let calendars_button = gtk::ToggleButton::new();
@@ -3032,9 +3055,9 @@ mod tests {
     }
 
     #[test]
-    fn logind_is_subscribed_once_per_process() {
-        assert!(should_subscribe_to_logind(false));
-        assert!(!should_subscribe_to_logind(true));
+    fn a_process_wide_signal_is_subscribed_once() {
+        assert!(subscribe_once(false));
+        assert!(!subscribe_once(true));
     }
 
     #[test]

@@ -706,7 +706,14 @@ fn friendly_account_provider(account: &store::Account) -> String {
 
 fn account_sync_status(account: &store::Account) -> String {
     if let Some(error) = account.last_sync_error.as_deref() {
-        return format!("Needs attention: {}", first_line(error));
+        return match sync::status_for_sync_error(error) {
+            // A closed laptop, or Wi-Fi that is not back yet. "Needs attention"
+            // is what makes that look like an account to add again.
+            sync::StatusForSyncError::WillRetry => sync::WILL_RETRY_STATUS.to_string(),
+            sync::StatusForSyncError::NeedsAttention => {
+                format!("Needs attention: {}", first_line(error))
+            }
+        };
     }
     let Some(timestamp) = account.last_sync_at.as_deref() else {
         return "Waiting for first sync".to_string();

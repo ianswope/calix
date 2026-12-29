@@ -43,14 +43,30 @@ impl SyncOutcome {
     }
 
     /// Whether a finished sync is worth telling the user about: a manual one
-    /// always is, a quiet one only when something went wrong.
+    /// always is, a quiet one only when something went wrong that will not
+    /// clear on its own.
     ///
     /// Gated on the same pair of collections [`Self::failure_note`] renders, so
-    /// an account that never ran at all — a revoked credential, a secret missing
-    /// from the keyring, a discovery error — can't leave every calendar it owns
-    /// silently stale.
+    /// an account that never ran at all — a revoked credential, a password that
+    /// is not saved, a discovery error — can't leave every calendar it owns
+    /// silently stale. An unreachable account is the exception: the laptop was
+    /// closed, or the network is not back, and the next sync retries it.
     pub fn needs_reporting(&self, quiet: bool) -> bool {
-        !quiet || self.failure_note().is_some()
+        if !quiet {
+            return true;
+        }
+        self.failure_note()
+            .is_some_and(|note| failure_kind(&note) != SyncFailureKind::Unreachable)
+    }
+
+    /// Whether the failure is a sign-in or password the user has to replace.
+    /// A timeout is not one of those, even though the account never synced.
+    pub fn needs_the_user(&self) -> bool {
+        self.failure_kind_of() == Some(SyncFailureKind::NeedsTheUser)
+    }
+
+    pub fn failure_kind_of(&self) -> Option<SyncFailureKind> {
+        self.failure_note().as_deref().map(failure_kind)
     }
 
     /// [`Self::needs_reporting`], for a sync that runs on a timer: whether
@@ -103,24 +119,180 @@ impl SyncOutcome {
             account_count.saturating_sub(self.failed_accounts.len())
         ))
     }
+
+    /// What to tell the user about this sync. A pass that reached nothing —
+    /// the closed-laptop case — gets one calm sentence instead of the raw
+    /// transport error and the account name.
+    pub fn announcement(&self, noun: &str, account_count: usize) -> String {
+        if self.failure_kind_of() == Some(SyncFailureKind::Unreachable)
+            && self.synced == 0
+            && !self.changed
+        {
+            return UNREACHABLE_NOTICE.to_string();
+        }
+        self.synced_summary(noun, account_count)
+    }
 }
 
 /// Whether a sync's failure (`None` for a clean one) should be announced,
 /// given what the last sync of its kind announced.
 ///
-/// A manual sync always is. A quiet one — the pass every quarter hour —
-/// reports a failure the first time it appears and then not again until it
-/// changes or clears, so a sign-in that expired on Monday is said once rather
-/// than ninety-six times a day. A success after a reported failure is left to
+/// A manual sync always is. A quiet one — the pass every quarter hour, and
+/// the one after the laptop wakes — reports a failure the user has to fix
+/// the first time it appears and then not again until it changes or clears.
+/// A sign-in that expired on Monday is said once rather than ninety-six times
+/// a day. A machine that was asleep, or a network that is not back yet, is
+/// not news: saying so stacks a toast per account and reads as though each
+/// one had to be added again. A success after a reported failure is left to
 /// the account's own status line, as a quiet success always was.
 pub fn failure_is_news(quiet: bool, failure: Option<&str>, last_reported: Option<&str>) -> bool {
     if !quiet {
         return true;
     }
     match failure {
-        Some(failure) => last_reported != Some(failure),
-        None => false,
+        Some(failure) if failure_kind(failure) != SyncFailureKind::Unreachable => {
+            last_reported != Some(failure)
+        }
+        _ => false,
     }
+}
+
+/// What a failed sync is asking for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncFailureKind {
+    /// The saved sign-in or password is missing or was rejected.
+    NeedsTheUser,
+    /// Nothing answered. The laptop was closed, the network is not back yet,
+    /// or the request timed out. A later sync can clear it.
+    Unreachable,
+    /// A calendar failed for some other reason. Worth saying once.
+    Other,
+}
+
+/// How the account row should describe a recorded sync error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusForSyncError {
+    /// Prefix with "Needs attention:" and the error's first line.
+    NeedsAttention,
+    /// The calm sentence in [`WILL_RETRY_STATUS`]. Not a reason to reconnect.
+    WillRetry,
+}
+
+/// Shown on the account row while a sync is waiting out a closed laptop or a
+/// network that has not come back. Deliberately not "Needs attention".
+pub const WILL_RETRY_STATUS: &str = "Couldn't reach the server. Calix will try again.";
+
+/// One toast when a refresh the user asked for could not reach the servers.
+/// Quiet syncs do not show this; they retry on their own.
+pub const UNREACHABLE_NOTICE: &str = "Couldn't reach your calendars. Calix will try again.";
+
+/// Fast retries after the launch sync or a wake, before the quarter-hour pass
+/// takes over. Enough for Wi-Fi to associate after the lid opens.
+pub const QUIET_RETRY_LIMIT: u8 = 3;
+
+/// Seconds between those fast retries. The connect timeout is what makes the
+/// failed attempt itself take a while; this is the pause after that.
+pub const QUIET_RETRY_AFTER_SECS: u32 = 15;
+
+/// A launch, timer, or wake sync should not start while the computer has no
+/// network. Running it then fails every account at once.
+pub fn automatic_sync_runs(network_available: bool) -> bool {
+    network_available
+}
+
+/// After a quiet sync that was willing to wait out a network that is still
+/// coming back, try again a few times. A routine quarter-hour pass passes
+/// `patient: false` and is left alone, so one server that is down is not
+/// contacted every few seconds.
+///
+/// `Some(remaining)` means schedule a retry, and this many fast tries are
+/// left afterwards. `None` means do not: one is already waiting, the fast
+/// tries are spent, or this pass is not waiting the network out.
+pub fn schedule_quiet_retry(patient: bool, retries_left: u8, already_waiting: bool) -> Option<u8> {
+    if !patient || already_waiting || retries_left == 0 {
+        return None;
+    }
+    Some(retries_left - 1)
+}
+
+/// Classifies `message`, which is either a provider error or the combined
+/// failure note. A sign-in problem wins over a timeout sitting next to it, so
+/// a mixed result still asks the user to update that account. A keyring that
+/// could not be read is checked first: that message mentions the saved
+/// password, and reading it as a rejected password is how a daemon hiccup
+/// after wake becomes a trip to replace a password that is still valid.
+pub fn failure_kind(message: &str) -> SyncFailureKind {
+    if contains_any(message, KEYRING_MARKERS) {
+        SyncFailureKind::Unreachable
+    } else if contains_any(message, USER_ACTION_MARKERS) {
+        SyncFailureKind::NeedsTheUser
+    } else if contains_any(message, UNREACHABLE_MARKERS) {
+        SyncFailureKind::Unreachable
+    } else {
+        SyncFailureKind::Other
+    }
+}
+
+pub fn status_for_sync_error(error: &str) -> StatusForSyncError {
+    match failure_kind(error) {
+        SyncFailureKind::Unreachable => StatusForSyncError::WillRetry,
+        SyncFailureKind::NeedsTheUser | SyncFailureKind::Other => {
+            StatusForSyncError::NeedsAttention
+        }
+    }
+}
+
+/// Phrases the providers already use when only the user can fix the account.
+/// Matched case-insensitively against the whole message. "saved password" on
+/// its own is not one of them: the keyring error says the saved password is
+/// probably still valid.
+const USER_ACTION_MARKERS: &[&str] = &[
+    "update sign-in",
+    "update password",
+    "sign-in expired",
+    "no saved password",
+    "no saved app-specific password",
+    "missing saved password",
+    "no saved sign-in",
+    "saved sign-in",
+    "rejected the saved credential",
+    "401 unauthorized",
+    "reconnect",
+    "remove and re-add",
+    "refresh token",
+    "oauth client",
+];
+
+/// The secret service not answering. Distinct from a password the server
+/// rejected, and common in the moment after the machine wakes.
+const KEYRING_MARKERS: &[&str] = &["system keyring", "no default store"];
+
+/// Phrases that mean the machine could not reach a server. A closed laptop
+/// produces these, and so does Wi-Fi that has not associated yet.
+const UNREACHABLE_MARKERS: &[&str] = &[
+    "network error",
+    "network is unreachable",
+    "error sending request",
+    "timed out",
+    "timeout",
+    "took too long",
+    "name resolution",
+    "dns error",
+    "connection refused",
+    "connection reset",
+    "connection closed",
+    "connection aborted",
+    "broken pipe",
+    "no route to host",
+    "couldn't access the system keyring",
+    // oauth2's `RequestTokenError::Request`, which is the network failure,
+    // displays as this and nothing else. It is not Google rejecting the account.
+    "request failed",
+];
+
+fn contains_any(message: &str, markers: &[&str]) -> bool {
+    let lower = message.to_ascii_lowercase();
+    markers.iter().any(|marker| lower.contains(marker))
 }
 
 /// Toast text for an account that connected and was saved, but whose first
@@ -284,11 +456,171 @@ mod tests {
     }
 
     #[test]
-    fn a_different_failure_is_news() {
+    fn a_different_problem_the_user_must_fix_is_news() {
         assert!(failure_is_news(
             true,
-            Some("network error"),
-            Some("sign-in expired")
+            Some("no saved password — open Accounts and choose Update password"),
+            Some("your Google sign-in expired — open Accounts and choose Update sign-in")
+        ));
+    }
+
+    #[test]
+    fn a_network_failure_after_a_sign_in_problem_is_not_news() {
+        // Waking the laptop must not repeat, or replace, the sign-in warning
+        // with a timeout toast.
+        assert!(!failure_is_news(
+            true,
+            Some("network error: connection timed out"),
+            Some("your Google sign-in expired — open Accounts and choose Update sign-in")
+        ));
+    }
+
+    #[test]
+    fn a_quiet_sync_says_nothing_when_the_laptop_was_closed() {
+        let mut outcome = SyncOutcome::default();
+        outcome.record_account_failure(
+            "Work",
+            "error sending request for url (https://caldav.example/): operation timed out",
+        );
+        outcome.record_account_failure(
+            "Home",
+            "couldn't download the calendar: error sending request for url (https://example.com/holidays.ics): operation timed out",
+        );
+        assert_eq!(
+            outcome.failure_kind_of(),
+            Some(SyncFailureKind::Unreachable)
+        );
+        assert!(!outcome.needs_the_user());
+        assert!(!outcome.needs_reporting(true));
+        assert!(!outcome.is_news(true, None));
+        assert_eq!(outcome.announcement("calendar", 2), UNREACHABLE_NOTICE);
+    }
+
+    #[test]
+    fn a_rejected_sign_in_on_a_quiet_sync_still_asks_the_user() {
+        let mut outcome = SyncOutcome::default();
+        outcome.record_account_failure(
+            "Work",
+            "your Google sign-in expired — open Accounts and choose Update sign-in",
+        );
+        assert_eq!(
+            outcome.failure_kind_of(),
+            Some(SyncFailureKind::NeedsTheUser)
+        );
+        assert!(outcome.needs_the_user());
+        assert!(outcome.is_news(true, None));
+        assert!(outcome.needs_reporting(true));
+    }
+
+    #[test]
+    fn a_closed_laptop_does_not_read_as_an_account_to_reconnect() {
+        for message in [
+            "error sending request for url (https://www.googleapis.com/calendar/v3/users/me/calendarList): operation timed out",
+            "network error: tcp connect error: Network is unreachable (os error 101)",
+            "couldn't download the calendar: error sending request for url (https://example.com/cal.ics): dns error: failed to lookup address information: Temporary failure in name resolution",
+            "couldn't access the system keyring: No keyring daemon available",
+            "couldn't read the saved password from the system keyring: No keyring daemon available. The stored password is probably still valid",
+            "Google rejected the request: Request failed",
+            "the server took too long to respond",
+        ] {
+            assert_eq!(
+                failure_kind(message),
+                SyncFailureKind::Unreachable,
+                "{message}"
+            );
+            assert_eq!(
+                status_for_sync_error(message),
+                StatusForSyncError::WillRetry,
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rejected_credential_still_needs_the_user() {
+        for message in [
+            "your Google sign-in expired — open Accounts and choose Update sign-in",
+            "no saved sign-in — open Accounts and choose Update sign-in",
+            "no saved app-specific password — open Accounts and choose Update password",
+            "no saved password — open Accounts and choose Update password",
+            "missing saved password",
+            "CalDAV rejected the saved credential (401 Unauthorized). Generate a new app-specific password at account.apple.com and reconnect the account",
+            "Google API error (401 Unauthorized): invalid credentials",
+            "no server address — remove and re-add the account",
+            "Google didn't return a refresh token — try disconnecting and reconnecting",
+            "Google didn't accept the OAuth client ID or secret — check them in Connect an account",
+        ] {
+            assert_eq!(
+                failure_kind(message),
+                SyncFailureKind::NeedsTheUser,
+                "{message}"
+            );
+            assert_eq!(
+                status_for_sync_error(message),
+                StatusForSyncError::NeedsAttention,
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sign_in_problem_beside_a_timeout_still_needs_the_user() {
+        let mut outcome = SyncOutcome::default();
+        outcome.record_account_failure("Work", "operation timed out");
+        outcome.record_account_failure(
+            "Personal",
+            "your Google sign-in expired — open Accounts and choose Update sign-in",
+        );
+        assert_eq!(
+            outcome.failure_kind_of(),
+            Some(SyncFailureKind::NeedsTheUser)
+        );
+        assert!(outcome.needs_the_user());
+    }
+
+    #[test]
+    fn a_calendar_that_failed_on_its_own_is_still_said_once() {
+        let mut outcome = SyncOutcome::default();
+        outcome.record_success();
+        outcome.record_failure("Birthdays");
+        assert_eq!(outcome.failure_kind_of(), Some(SyncFailureKind::Other));
+        assert!(outcome.is_news(true, None));
+        assert!(!outcome.needs_the_user());
+    }
+
+    #[test]
+    fn a_server_error_is_not_treated_as_the_laptop_being_closed() {
+        assert_eq!(failure_kind("CalDAV error (503): "), SyncFailureKind::Other);
+        assert_eq!(
+            failure_kind("Google API error (500 Internal Server Error): "),
+            SyncFailureKind::Other
+        );
+    }
+
+    #[test]
+    fn an_automatic_sync_waits_while_the_network_is_down() {
+        assert!(!automatic_sync_runs(false));
+        assert!(automatic_sync_runs(true));
+    }
+
+    #[test]
+    fn a_wake_sync_retries_while_tries_remain_and_a_routine_one_does_not() {
+        assert_eq!(schedule_quiet_retry(true, 3, false), Some(2));
+        assert_eq!(schedule_quiet_retry(true, 1, false), Some(0));
+        assert_eq!(schedule_quiet_retry(true, 0, false), None);
+        // The other providers failing in the same pass must not stack retries.
+        assert_eq!(schedule_quiet_retry(true, 2, true), None);
+        // The quarter-hour pass is not patient. A server that is down waits
+        // for the next one.
+        assert_eq!(schedule_quiet_retry(false, 3, false), None);
+    }
+
+    #[test]
+    fn a_manual_sync_still_reports_an_unreachable_failure() {
+        assert!(failure_is_news(
+            false,
+            Some("operation timed out"),
+            Some("operation timed out")
         ));
     }
 
