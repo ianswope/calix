@@ -12,7 +12,7 @@ optdepends=('gnome-keyring: store Google, iCloud, and CalDAV credentials')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
 # Release checklist: replace SKIP with the SHA-256 of the immutable tagged
 # archive before publishing this PKGBUILD to the AUR.
-sha256sums=('SKIP')
+sha256sums=('9717e35d1727dffb1f31a0a22ee237c589c8a302805c7dfcbeaf08f1fab3f395')
 
 build() {
   cd "${pkgname}-${pkgver}"

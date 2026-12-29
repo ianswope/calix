@@ -1,8 +1,8 @@
 class Calix < Formula
   desc "Native GTK4 calendar for Linux with Google, iCloud, and CalDAV sync"
   homepage "https://github.com/ianswope/calix"
-  url "https://github.com/ianswope/calix/archive/refs/tags/v0.12.0.tar.gz"
-  sha256 "0694f7db38723742a0d0d10dad586c4f97fdc9f6e7359df9fd2919e30194ba79"
+  url "https://github.com/ianswope/calix/archive/refs/tags/v0.13.0.tar.gz"
+  sha256 "9717e35d1727dffb1f31a0a22ee237c589c8a302805c7dfcbeaf08f1fab3f395"
   license "MIT"
   head "https://github.com/ianswope/calix.git", branch: "master"
 
